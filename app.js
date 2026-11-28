@@ -19,7 +19,8 @@ const RIGHT_CLICK_OVERLAY = "#EB6150CB";
 const LAST_MOVE_OVERLAY = "#FFFF3380";
 const LEGAL_MOVE_DOT = "#00000024";
 const DRAG_HOVER_SQUARE = "#FFFFFFA6";
-const SUGGESTED_ARROW_RGB = "#97BE47";
+const SUGGESTED_ARROW_BEST = "#ff000080";
+const SUGGESTED_ARROW_50CP = "#0000ff40";
 const MAX_SUGGESTED_MOVES = 5;
 const SUGGESTED_MOVE_TIME = 1000;
 
@@ -58,6 +59,16 @@ function scoreToBar(score) {
 function scoreInCentipawns(score) {
   if (score.type === "mate") return Math.sign(score.value) * (100000 - Math.abs(score.value) * 100);
   return score.value;
+}
+
+function suggestedArrowColor(gap) {
+  const progress = Math.min(gap, 50) / 50;
+  const channels = [1, 3, 5, 7].map(index => {
+    const best = parseInt(SUGGESTED_ARROW_BEST.slice(index, index + 2), 16);
+    const atLimit = parseInt(SUGGESTED_ARROW_50CP.slice(index, index + 2), 16);
+    return Math.round(best + (atLimit - best) * progress);
+  });
+  return `#${channels.map(channel => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
 function whitePov(score, turn) {
@@ -573,7 +584,7 @@ function drawPiece(piece, cx, cy) {
   }
 }
 
-function drawArrow(from, to, color = ARROW, shape = {}, opacity = 1) {
+function drawArrow(from, to, color = ARROW, shape = {}) {
   const [x1, y1] = squareCenter(from), [x2, y2] = squareCenter(to);
   const dx = x2 - x1, dy = y2 - y1;
   const length = Math.hypot(dx, dy);
@@ -583,7 +594,6 @@ function drawArrow(from, to, color = ARROW, shape = {}, opacity = 1) {
   const headLength = sq * (shape.headLength || 0.38);
   const headHalf = sq * (shape.headWidth || 0.44) / 2;
   ctx.save();
-  ctx.globalAlpha *= opacity;
   ctx.translate(x1 + dx / length * startOffset, y1 + dy / length * startOffset);
   ctx.rotate(Math.atan2(dy, dx));
   ctx.beginPath();
@@ -702,7 +712,7 @@ function redraw() {
 
   if (view.arrow) drawArrow(view.arrow.from, view.arrow.to);
   for (const move of view.suggestedMoves) {
-    drawArrow(move.from, move.to, SUGGESTED_ARROW_RGB, RIGHT_DRAG_ARROW_SHAPE, move.opacity);
+    drawArrow(move.from, move.to, move.color, RIGHT_DRAG_ARROW_SHAPE);
   }
   for (const arrow of view.markedArrows) {
     drawArrow(arrow.from, arrow.to, RIGHT_DRAG_ARROW, RIGHT_DRAG_ARROW_SHAPE);
@@ -1181,7 +1191,7 @@ function requestSuggestedMoves() {
       arrows.push({
         from: move.from,
         to: move.to,
-        opacity: 0.7 - (gap / 50) * 0.6,
+        color: suggestedArrowColor(gap),
       });
     }
     return arrows;
