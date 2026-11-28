@@ -19,7 +19,7 @@ const RIGHT_CLICK_OVERLAY = "#EB6150CB";
 const LAST_MOVE_OVERLAY = "#FFFF3380";
 const LEGAL_MOVE_DOT = "#00000024";
 const DRAG_HOVER_SQUARE = "#FFFFFFA6";
-const SUGGESTED_ARROW_RGB = [0, 112, 255];
+const SUGGESTED_ARROW_RGB = "#97BE47";
 const MAX_SUGGESTED_MOVES = 5;
 const SUGGESTED_MOVE_TIME = 1000;
 
@@ -573,7 +573,7 @@ function drawPiece(piece, cx, cy) {
   }
 }
 
-function drawArrow(from, to, color = ARROW, shape = {}) {
+function drawArrow(from, to, color = ARROW, shape = {}, opacity = 1) {
   const [x1, y1] = squareCenter(from), [x2, y2] = squareCenter(to);
   const dx = x2 - x1, dy = y2 - y1;
   const length = Math.hypot(dx, dy);
@@ -583,6 +583,7 @@ function drawArrow(from, to, color = ARROW, shape = {}) {
   const headLength = sq * (shape.headLength || 0.38);
   const headHalf = sq * (shape.headWidth || 0.44) / 2;
   ctx.save();
+  ctx.globalAlpha *= opacity;
   ctx.translate(x1 + dx / length * startOffset, y1 + dy / length * startOffset);
   ctx.rotate(Math.atan2(dy, dx));
   ctx.beginPath();
@@ -701,8 +702,7 @@ function redraw() {
 
   if (view.arrow) drawArrow(view.arrow.from, view.arrow.to);
   for (const move of view.suggestedMoves) {
-    const color = `rgba(${SUGGESTED_ARROW_RGB.join(", ")}, ${move.opacity})`;
-    drawArrow(move.from, move.to, color, RIGHT_DRAG_ARROW_SHAPE);
+    drawArrow(move.from, move.to, SUGGESTED_ARROW_RGB, RIGHT_DRAG_ARROW_SHAPE, move.opacity);
   }
   for (const arrow of view.markedArrows) {
     drawArrow(arrow.from, arrow.to, RIGHT_DRAG_ARROW, RIGHT_DRAG_ARROW_SHAPE);
@@ -746,7 +746,7 @@ function drawEvalBar() {
   ui.evalLabel.textContent = label;
   ui.evalLabel.style.top = atBottom ? "auto" : "0";
   ui.evalLabel.style.bottom = atBottom ? "0" : "auto";
-  ui.evalLabel.style.color = whiteAhead ? "#333333" : "#f5f5f5";
+  ui.evalLabel.style.color = whiteAhead ? "#403d39" : "#ffffff";
 }
 
 function updateMaterialDisplay() {
@@ -1181,7 +1181,7 @@ function requestSuggestedMoves() {
       arrows.push({
         from: move.from,
         to: move.to,
-        opacity: 0.5 - (gap / 50) * 0.4,
+        opacity: 0.7 - (gap / 50) * 0.6,
       });
     }
     return arrows;

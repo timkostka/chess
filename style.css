@@ -12,8 +12,8 @@
   --accent-text: #15200b;
   --gap: 16px;
   /* Match the app's 16px vertical padding, while fitting beside the panel. */
-  --board: min(calc(100vh - 80px), calc(100vw - 32px - 36px - 344px));
-  --board: min(calc(100dvh - 80px), calc(100vw - 32px - 36px - 344px));
+  --board: min(calc(100vh - 80px), calc(100vw - 32px - 40px - 344px));
+  --board: min(calc(100dvh - 80px), calc(100vw - 32px - 40px - 344px));
 }
 
 @media (prefers-color-scheme: dark) {
@@ -51,7 +51,7 @@ body {
 
 .board-area {
   display: grid;
-  grid-template-columns: 28px var(--board);
+  grid-template-columns: 30px var(--board);
   grid-template-rows: 24px var(--board) 24px;
   column-gap: 8px;
 }
@@ -112,8 +112,8 @@ body {
   grid-row: 2;
   position: relative;
   height: var(--board);
-  background: #333333;
-  border-radius: 4px;
+  background: #403d39;
+  border-radius: 2px;
   overflow: hidden;
 }
 .eval[hidden] { display: block; visibility: hidden; }
@@ -123,7 +123,7 @@ body {
   right: 0;
   bottom: 0;
   height: 50%;
-  background: #f5f5f5;
+  background: #ffffff;
   transition: height 0.35s ease;
 }
 .eval.flipped .eval-white { bottom: auto; top: 0; }
@@ -350,9 +350,9 @@ dialog p { margin: 0 0 16px; font-size: 15px; }
 
 @media (max-width: 860px) {
   :root {
-    --board: min(calc(100vh - 80px), calc(100vw - 32px - 36px));
-    --board: min(calc(100dvh - 80px), calc(100vw - 32px - 36px));
+    --board: min(calc(100vh - 80px), calc(100vw - 32px - 40px));
+    --board: min(calc(100dvh - 80px), calc(100vw - 32px - 40px));
   }
   .app { grid-template-columns: minmax(0, 1fr); justify-items: center; }
-  .panel { width: 100%; max-width: calc(var(--board) + 36px); }
+  .panel { width: 100%; max-width: calc(var(--board) + 40px); }
 }
