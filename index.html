@@ -7,15 +7,15 @@
   <meta name="description" content="Play and train against Stockfish in your browser.">
   <meta name="apple-mobile-web-app-title" content="Chess Trainer">
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
-  <link rel="icon" type="image/png" href="pieces/maestro/wN.png">
+  <link rel="icon" type="image/png" href="pieces/neo/wN.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="app">
     <section class="board-area">
+      <div class="material-row material-top" id="materialTop" aria-label="Black material"></div>
       <div class="eval" id="eval" aria-label="Evaluation bar">
         <div class="eval-white" id="evalWhite"></div>
-        <div class="eval-mid"></div>
         <span class="eval-label" id="evalLabel">0.0</span>
       </div>
       <div class="board-wrap">
@@ -24,6 +24,7 @@
           <div class="promo-box" id="promoBox" role="dialog" aria-label="Promote to"></div>
         </div>
       </div>
+      <div class="material-row material-bottom" id="materialBottom" aria-label="White material"></div>
       <p class="status" id="status" role="status"></p>
     </section>
 
@@ -35,7 +36,6 @@
 
       <nav class="tabs" role="tablist">
         <button role="tab" id="tabPlay" aria-selected="true" aria-controls="playPanel">Play</button>
-        <button role="tab" id="tabAnalyze" aria-selected="false" aria-controls="analyzePanel">Analyze position</button>
       </nav>
 
       <div class="mode-panel" id="playPanel" role="tabpanel">
@@ -89,6 +89,7 @@
           </div>
           <label class="check"><input type="checkbox" id="showEval" checked> Show evaluation bar</label>
           <label class="check"><input type="checkbox" id="showMoves" checked> Show legal moves</label>
+          <label class="check"><input type="checkbox" id="showSuggestedMoves"> Show suggested moves</label>
         </fieldset>
 
         <fieldset class="card moves-card">
@@ -97,68 +98,6 @@
         </fieldset>
 
         <p class="keys">Shortcuts: <kbd>N</kbd> new game · <kbd>Z</kbd> undo · <kbd>H</kbd> hint · <kbd>F</kbd> flip</p>
-      </div>
-
-      <div class="mode-panel" id="analyzePanel" role="tabpanel" hidden>
-        <fieldset class="card">
-          <legend>Set up position</legend>
-          <div class="image-row">
-            <button id="editFromImage" class="primary">Read from image…</button>
-            <span class="muted">or paste a screenshot (Ctrl+V) or drop an image here</span>
-            <input type="file" id="imageFile" accept="image/*" hidden>
-          </div>
-          <div class="image-row">
-            <button id="watchScreen">Watch a window…</button>
-            <button id="watchCamera">Watch camera…</button>
-            <span class="muted">reads the board again every 10 s</span>
-          </div>
-          <div class="watch" id="watchPanel" hidden>
-            <canvas id="watchCanvas" width="200" height="200"></canvas>
-            <div class="watch-info">
-              <div><b>Latest FEN</b> <span class="muted" id="watchTime"></span></div>
-              <code id="watchFen"></code>
-              <div class="muted" id="watchMsg"></div>
-              <label><input type="checkbox" id="watchFollow" checked> Show it on the board</label>
-              <div class="watch-buttons">
-                <button id="watchCopy">Copy FEN</button>
-                <button id="watchAdjust">Adjust board…</button>
-                <button id="watchStop">Stop</button>
-              </div>
-            </div>
-            <video id="watchVideo" muted playsinline hidden></video>
-          </div>
-          <div class="palette" id="palette"></div>
-          <p class="muted">Pick a piece and click squares to place it (click again to remove).
-            With <b>Move</b>, drag pieces around; drag one off the board or right-click it to remove it.</p>
-          <div class="row">
-            <span>To move:</span>
-            <label><input type="radio" name="editTurn" value="w" checked> White</label>
-            <label><input type="radio" name="editTurn" value="b"> Black</label>
-          </div>
-          <div class="buttons">
-            <button id="editStart">Start position</button>
-            <button id="editClear">Clear board</button>
-            <button id="editFlip" title="Flip board (F)">Flip board</button>
-            <button id="editFromGame">Copy from game</button>
-          </div>
-          <div class="fen-row">
-            <input type="text" id="editFen" aria-label="FEN" spellcheck="false" autocomplete="off">
-            <button id="editLoadFen">Load FEN</button>
-          </div>
-        </fieldset>
-
-        <fieldset class="card">
-          <legend>Best moves</legend>
-          <div class="row">
-            <label for="anaLines">Lines:</label>
-            <select id="anaLines"><option>1</option><option>2</option><option selected>3</option><option>5</option></select>
-            <label for="anaTime">Think time (s):</label>
-            <select id="anaTime"><option>1</option><option selected>3</option><option>5</option><option>10</option><option>30</option></select>
-          </div>
-          <ol class="lines" id="anaList"></ol>
-          <p class="muted" id="anaInfo"></p>
-          <button id="playFromHere" class="primary">Play this position against Stockfish</button>
-        </fieldset>
       </div>
 
       <fieldset class="card">
@@ -185,26 +124,6 @@
       <div class="buttons">
         <button value="new" class="primary">New game</button>
         <button value="close">Close</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog id="imageDialog" class="image-dialog">
-    <form method="dialog">
-      <h2>Read position from image</h2>
-      <p class="muted" id="imageMsg"></p>
-      <div class="image-stage"><canvas id="imageCanvas"></canvas></div>
-      <div class="row">
-        <label><input type="checkbox" id="imageFlipped"> Board is seen from Black's side</label>
-      </div>
-      <div class="row">
-        <span>To move:</span>
-        <label><input type="radio" name="imageTurn" value="w" checked> White</label>
-        <label><input type="radio" name="imageTurn" value="b"> Black</label>
-      </div>
-      <div class="buttons">
-        <button value="use" class="primary" id="imageUse">Use this position</button>
-        <button value="cancel">Cancel</button>
       </div>
     </form>
   </dialog>
