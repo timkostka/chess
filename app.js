@@ -11,8 +11,6 @@ const THEMES = {
   Blue: ["#dee3e6", "#8ca2ad"],
   Gray: ["#e8e8e8", "#a0a0a0"],
 };
-const CHECK = "#e8493f";
-const ARROW = "rgba(21, 120, 27, 0.65)";
 const RIGHT_DRAG_ARROW = "#FFAB00A3";
 const RIGHT_DRAG_ARROW_SHAPE = { shaftWidth: 0.225, headWidth: 0.52, headLength: 0.36, startOffset: 0.375 };
 const RIGHT_CLICK_OVERLAY = "#EB6150CB";
@@ -216,12 +214,12 @@ let computerMoveAnimation = null;
 let drag = null;         // {x, y} pointer position (canvas pixels) while dragging
 let dragStartedSelected = false;
 let rightDrag = null;
-let hintMove = null;     // {from, to}
 let thinking = false;
 let evalInfo = [0.5, "0.0"];
 let status = "";
 let promoCancel = null;  // set while the promotion picker is open
 let pieceImages = {};    // "wK" -> loaded HTMLImageElement
+let mateImages = {};
 // Bumped on new game / undo so results of searches already in flight are dropped.
 let gen = 0;
 let mode = "play";
@@ -247,8 +245,8 @@ function playMoveSound(move) {
   sound.play().catch(() => {});
 }
 
-// Two engines: the opponent plays at the chosen strength; the coach runs the
-// eval bar at full strength and hints at the hint strength. See startEngines().
+// Two engines: the opponent plays at the chosen strength; the coach runs
+// evaluation and suggested-move searches at full strength.
 let opponent = null;
 let coach = null;
 
@@ -279,7 +277,6 @@ const ctx = ui.canvas.getContext("2d");
 let sq = 0;  // square size in canvas pixels
 
 const oppStrength = strengthControls("opp");
-const hintStrength = strengthControls("hint");
 
 // ------------------------------------------------------------------- UI
 
@@ -319,7 +316,6 @@ function buildUi() {
   loadSettings();
   updateEvalVisibility();
   oppStrength.sync();
-  hintStrength.sync();
 
   $("newGame").onclick = () => newGame();
   $("undo").onclick = undo;
@@ -327,7 +323,6 @@ function buildUi() {
   $("savePgn").onclick = savePgn;
   $("copyFen").onclick = () => copyText(game.fen(), "FEN copied to clipboard.");
   $("copyPgn").onclick = () => copyText(buildPgn(), "PGN copied to clipboard.");
-  $("hint").onclick = showHint;
   ui.pieceSet.onchange = loadPieceImages;
   ui.theme.onchange = redraw;
   ui.showMoves.onchange = redraw;
@@ -345,6 +340,7 @@ function buildUi() {
   ui.engine.onchange = switchEngine;
   document.addEventListener("keydown", onKey);
   new ResizeObserver(resizeBoard).observe(ui.canvas);
+  loadMateImages();
   startEngines();
 }
 
@@ -418,7 +414,7 @@ function onKey(e) {
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const action = { n: newGame, z: undo, u: undo, h: showHint, f: flip }[key];
+  const action = { n: newGame, z: undo, u: undo, f: flip }[key];
   if (action) {
     e.preventDefault();
     action();
@@ -453,6 +449,16 @@ function loadPieceImages() {
   updateMaterialDisplay();
 }
 
+function loadMateImages() {
+  for (const name of ["best", "miss"]) {
+    const img = new Image();
+    img.onload = redraw;
+    img.onerror = () => setStatus(`Could not load icons/${name}.png.`);
+    img.src = `icons/${name}.png`;
+    mateImages[name] = img;
+  }
+}
+
 function pieceSrc(set, color, type) {
   return `pieces/${set}/${color}${type.toUpperCase()}.png`;
 }
@@ -468,7 +474,7 @@ function onShowEval() {
 
 // -------------------------------------------------------------- settings
 
-const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime", "hintLevel", "hintLimit", "hintElo",
+const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime",
   "showEval", "showMoves", "showSuggestedMoves", "pieceSet", "theme"];
 
 function loadSettings() {
@@ -584,7 +590,17 @@ function drawPiece(piece, cx, cy) {
   }
 }
 
-function drawArrow(from, to, color = ARROW, shape = {}) {
+function drawMateIcon(square, image) {
+  if (!image?.complete || !image.naturalWidth) return;
+  const [col, row] = squareCell(square);
+  const [x, y, w, h] = cellRect(col, row);
+  const size = sq * 0.38;
+  const cx = col === 7 ? 8 * sq - size / 2 : x + w * 0.94;
+  const cy = row === 0 ? size / 2 : y + h * 0.06;
+  ctx.drawImage(image, cx - size / 2, cy - size / 2, size, size);
+}
+
+function drawArrow(from, to, color, shape = {}) {
   const [x1, y1] = squareCenter(from), [x2, y2] = squareCenter(to);
   const dx = x2 - x1, dy = y2 - y1;
   const length = Math.hypot(dx, dy);
@@ -613,13 +629,18 @@ function drawArrow(from, to, color = ARROW, shape = {}) {
 /** What the board shows in play mode. */
 function playView() {
   const last = lastMove();
+  const checkmate = game.isCheckmate();
+  const losingColor = game.turn();
+  const winningColor = losingColor === "w" ? "b" : "w";
   return {
     pieces: game.board().flat().filter(Boolean),
     highlights: new Set([selected].filter(Boolean)),
-    lastMoveSquares: new Set([last?.from, last?.to].filter(Boolean)),
-    check: game.inCheck() ? game.findPiece({ type: "k", color: game.turn() })[0] : null,
+    lastMoveSquares: checkmate ? new Set() : new Set([last?.from, last?.to].filter(Boolean)),
+    mateIcons: checkmate ? [
+      { square: game.findPiece({ type: "k", color: winningColor })[0], image: mateImages.best },
+      { square: game.findPiece({ type: "k", color: losingColor })[0], image: mateImages.miss },
+    ] : [],
     targets: selected && ui.showMoves.checked ? game.moves({ square: selected, verbose: true }) : [],
-    arrow: hintMove,
     suggestedMoves,
     markedArrows,
     animation: computerMoveAnimation,
@@ -651,14 +672,6 @@ function redraw() {
         ctx.fillRect(x, y + h - border, w, border);
         ctx.fillRect(x, y + border, border, h - border * 2);
         ctx.fillRect(x + w - border, y + border, border, h - border * 2);
-      }
-      if (square === view.check) {
-        const g = ctx.createRadialGradient(x + w / 2, y + h / 2, 0, x + w / 2, y + h / 2, w * 0.6);
-        g.addColorStop(0, CHECK);
-        g.addColorStop(0.55, CHECK);
-        g.addColorStop(1, "rgba(232, 73, 63, 0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(x, y, w, h);
       }
     }
   }
@@ -710,7 +723,8 @@ function redraw() {
     }
   }
 
-  if (view.arrow) drawArrow(view.arrow.from, view.arrow.to);
+  for (const icon of view.mateIcons) drawMateIcon(icon.square, icon.image);
+
   for (const move of view.suggestedMoves) {
     drawArrow(move.from, move.to, move.color, RIGHT_DRAG_ARROW_SHAPE);
   }
@@ -952,7 +966,6 @@ async function tryMove(from, to) {
   selected = null;
   drag = null;
   rightDrag = null;
-  hintMove = null;
   computerMoveAnimation = null;
   const move = game.move({ from, to, promotion });
   markedSquares.clear();
@@ -1012,7 +1025,6 @@ function startGame(fen) {
   selected = null;
   drag = null;
   rightDrag = null;
-  hintMove = null;
   markedArrows.length = 0;
   thinking = false;
   evalInfo = [0.5, "0.0"];
@@ -1052,7 +1064,6 @@ function undo() {
   game.undo();
   while (game.history().length && game.turn() !== userColor) game.undo();
   selected = null;
-  hintMove = null;
   setStatus("Move taken back.");
   afterPositionChange();
 }
@@ -1221,36 +1232,6 @@ function requestEval() {
     evalInfo = scoreToBar(score);
     drawEvalBar();
   });
-}
-
-function showHint() {
-  if (!userCanMove()) return;
-  setStatus("Coach is thinking…");
-  const position = enginePosition(), turn = game.turn();
-  const [options, label] = strengthOptions(hintStrength);
-  const full = !options.UCI_LimitStrength && options["Skill Level"] === 20;
-  runBg(coach, async e => {
-    // Skill Level / UCI_Elo only weaken the move Stockfish plays (its reported
-    // score stays full strength), so only show the score at full strength.
-    e.configure(options);
-    const { move, score } = await e.go(position, 1000);
-    return { move, score: full ? whitePov(score, turn) : null, label };
-  }, onHint);
-}
-
-function onHint({ move, score, label }) {
-  if (!move) return;
-  const legal = game.moves({ verbose: true }).find(m => m.lan === move);
-  if (!legal) return;
-  hintMove = { from: legal.from, to: legal.to };
-  let text = `Hint (${label}): ${legal.san}`;
-  if (score) {
-    evalInfo = scoreToBar(score);
-    drawEvalBar();
-    text += `  (eval ${evalInfo[1]})`;
-  }
-  redraw();
-  setStatus(text);
 }
 
 // ------------------------------------------------------------- tabs
