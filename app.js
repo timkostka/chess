@@ -20,7 +20,7 @@ const DRAG_HOVER_SQUARE = "#FFFFFFA6";
 const SUGGESTED_ARROW_BEST = "#ff000080";
 const SUGGESTED_ARROW_50CP = "#0000ff40";
 const MAX_SUGGESTED_MOVES = 5;
-const SUGGESTED_MOVE_TIME = 1000;
+const EVAL_TIME_MS = 100;
 
 // Piece images live in pieces/<set>/{w,b}{K,Q,R,B,N,P}.png (sets from lichess.org, see pieces/README.md).
 const PIECE_SETS = ["alpha", "cardinal", "cburnett", "fresca", "maestro", "merida", "neo", "staunty"];
@@ -172,8 +172,8 @@ class Engine {
     return { move: best && best !== "(none)" ? best : null, score };
   }
 
-  /** Search a FEN for movetime ms, calling onInfo({multipv, depth, score, pv}) as lines come in; returns the best move. */
-  async analyse(fen, movetime, onInfo) {
+  /** Search a position for movetime ms, calling onInfo({multipv, depth, score, pv}) as lines come in. */
+  async analyse({ fen, moves }, movetime, onInfo) {
     const done = this.waitFor("bestmove", line => {
       if (!line.startsWith("info ") || !line.includes(" pv ") || /\b(lower|upper)bound\b/.test(line)) return;
       const score = line.match(/\bscore (cp|mate) (-?\d+)/);
@@ -186,7 +186,7 @@ class Engine {
         pv: line.split(" pv ")[1].trim().split(/\s+/),
       });
     });
-    this.send(`position fen ${fen}`);
+    this.send(`position fen ${fen}${moves.length ? " moves " + moves.join(" ") : ""}`);
     this.send(`go movetime ${Math.round(movetime)}`);
     const best = (await done).split(" ")[1];
     return best && best !== "(none)" ? best : null;
@@ -209,11 +209,12 @@ let selected = null;     // square name of the selected piece
 const markedSquares = new Set();
 const markedArrows = [];
 let suggestedMoves = [];
-let suggestionRequest = 0;
+let analysisRequest = 0;
 let computerMoveAnimation = null;
 let drag = null;         // {x, y} pointer position (canvas pixels) while dragging
 let dragStartedSelected = false;
 let rightDrag = null;
+const premoveQueue = [];
 let thinking = false;
 let evalInfo = [0.5, "0.0"];
 let status = "";
@@ -223,6 +224,11 @@ let mateImages = {};
 // Bumped on new game / undo so results of searches already in flight are dropped.
 let gen = 0;
 let mode = "play";
+let puzzleGoal = "win";
+let puzzleStartFen = START_FEN;
+let playStartFen = START_FEN;
+let puzzleProgress = [];
+let puzzleFinished = false;
 const moveSounds = Object.fromEntries(
   [
     ["normal", "move-self.mp3"],
@@ -263,15 +269,27 @@ const ui = {
   promo: $("promo"),
   promoBox: $("promoBox"),
   gameOver: $("gameOver"),
+  gameOverTitle: $("gameOverTitle"),
   gameOverText: $("gameOverText"),
+  gameOverRestart: $("gameOverRestart"),
   engine: $("engine"),
   thinkTime: $("thinkTime"),
   pieceSet: $("pieceSet"),
   theme: $("theme"),
+  alwaysPromoteToQueen: $("alwaysPromoteToQueen"),
+  endPuzzlesEarly: $("endPuzzlesEarly"),
   showEval: $("showEval"),
   showMoves: $("showMoves"),
   showSuggestedMoves: $("showSuggestedMoves"),
-  playPanel: $("playPanel"),
+  modePanel: $("modePanel"),
+  tabPlay: $("tabPlay"),
+  tabPuzzle: $("tabPuzzle"),
+  puzzleOptions: $("puzzleOptions"),
+  puzzleGoal: $("puzzleGoal"),
+  puzzleProgressCard: $("puzzleProgressCard"),
+  puzzleProgress: $("puzzleProgress"),
+  puzzleProgressCount: $("puzzleProgressCount"),
+  newGame: $("newGame"),
 };
 const ctx = ui.canvas.getContext("2d");
 let sq = 0;  // square size in canvas pixels
@@ -317,19 +335,31 @@ function buildUi() {
   updateEvalVisibility();
   oppStrength.sync();
 
-  $("newGame").onclick = () => newGame();
+  ui.newGame.onclick = () => mode === "puzzle" ? restartPuzzle() : newGame();
   $("undo").onclick = undo;
   $("flip").onclick = flip;
   $("savePgn").onclick = savePgn;
   $("copyFen").onclick = () => copyText(game.fen(), "FEN copied to clipboard.");
   $("copyPgn").onclick = () => copyText(buildPgn(), "PGN copied to clipboard.");
+  ui.tabPlay.onclick = () => selectMode("play");
+  ui.tabPuzzle.onclick = () => selectMode("puzzle");
+  ui.puzzleGoal.onchange = () => {
+    puzzleGoal = ui.puzzleGoal.value;
+    puzzleProgress = [];
+    renderPuzzleProgress();
+    restartPuzzle();
+  };
   ui.pieceSet.onchange = loadPieceImages;
   ui.theme.onchange = redraw;
   ui.showMoves.onchange = redraw;
-  ui.showSuggestedMoves.onchange = requestSuggestedMoves;
+  ui.showSuggestedMoves.onchange = requestAnalysis;
   ui.showEval.onchange = onShowEval;
+  ui.endPuzzlesEarly.onchange = () => {
+    if (mode === "puzzle") requestAnalysis();
+  };
   ui.gameOver.addEventListener("close", () => {
     if (ui.gameOver.returnValue === "new") newGame();
+    else if (ui.gameOver.returnValue === "restart") restartPuzzle();
   });
   document.querySelector(".panel").addEventListener("change", saveSettings);
 
@@ -337,11 +367,46 @@ function buildUi() {
   ui.canvas.addEventListener("pointermove", onMotion);
   ui.canvas.addEventListener("pointerup", onRelease);
   ui.canvas.addEventListener("contextmenu", onContextMenu);
+  ui.canvas.parentElement.addEventListener("wheel", e => e.preventDefault(), { passive: false });
   ui.engine.onchange = switchEngine;
   document.addEventListener("keydown", onKey);
   new ResizeObserver(resizeBoard).observe(ui.canvas);
+  updateModeUi();
+  renderPuzzleProgress();
   loadMateImages();
   startEngines();
+}
+
+function updateModeUi() {
+  const isPuzzle = mode === "puzzle";
+  ui.tabPlay.setAttribute("aria-selected", String(!isPuzzle));
+  ui.tabPuzzle.setAttribute("aria-selected", String(isPuzzle));
+  ui.modePanel.setAttribute("aria-labelledby", isPuzzle ? "tabPuzzle" : "tabPlay");
+  ui.puzzleOptions.hidden = !isPuzzle;
+  ui.puzzleProgressCard.hidden = !isPuzzle;
+  ui.newGame.textContent = isPuzzle ? "Restart puzzle" : "New game";
+  ui.puzzleGoal.value = puzzleGoal;
+  updateEvalVisibility();
+}
+
+function selectMode(nextMode) {
+  if (mode === nextMode) return;
+  mode = nextMode;
+  updateModeUi();
+  newGame(mode === "puzzle" ? puzzleStartFen : playStartFen);
+}
+
+function renderPuzzleProgress() {
+  const wins = puzzleProgress.filter(Boolean).length;
+  const marks = puzzleProgress.map(won => {
+    const image = document.createElement("img");
+    image.src = won ? "icons/best.png" : "icons/miss.png";
+    image.alt = won ? "Puzzle won" : "Puzzle lost";
+    image.title = image.alt;
+    return image;
+  });
+  ui.puzzleProgress.replaceChildren(...marks);
+  ui.puzzleProgressCount.textContent = `${wins} / 5 solved`;
 }
 
 /** Fetch a .wasm into memory, reporting bytes loaded; resolves with a blob: URL. */
@@ -396,7 +461,7 @@ function switchEngine() {
   gen++;
   thinking = false;
   startEngines();
-  if (outcome()) requestEval();
+  if (outcome()) requestAnalysis();
   else afterPositionChange();
 }
 
@@ -423,7 +488,7 @@ function onKey(e) {
 
 function setStatus(text) {
   status = text;
-  if (mode === "play") ui.status.textContent = text;
+  ui.status.textContent = text;
 }
 
 function colors() {
@@ -464,18 +529,19 @@ function pieceSrc(set, color, type) {
 }
 
 function updateEvalVisibility() {
-  ui.eval.hidden = mode === "play" && !ui.showEval.checked;
+  ui.eval.hidden = mode !== "puzzle" && !ui.showEval.checked;
 }
 
 function onShowEval() {
   updateEvalVisibility();
-  if (ui.showEval.checked) requestEval();
+  requestAnalysis();
 }
 
 // -------------------------------------------------------------- settings
 
 const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime",
-  "showEval", "showMoves", "showSuggestedMoves", "pieceSet", "theme"];
+  "alwaysPromoteToQueen", "endPuzzlesEarly", "showEval", "showMoves",
+  "showSuggestedMoves", "pieceSet", "theme"];
 
 function loadSettings() {
   let saved;
@@ -563,8 +629,8 @@ function squareColor(square) {
   return isLightSquare(square) ? light : dark;
 }
 
-function squareOverlay(square, lastMoveSquares, highlights) {
-  if (markedSquares.has(square)) return RIGHT_CLICK_OVERLAY;
+function squareOverlay(square, lastMoveSquares, highlights, premoveSquares) {
+  if (markedSquares.has(square) || premoveSquares.has(square)) return RIGHT_CLICK_OVERLAY;
   if (lastMoveSquares.has(square) || highlights.has(square)) return LAST_MOVE_OVERLAY;
   return null;
 }
@@ -626,14 +692,30 @@ function drawArrow(from, to, color, shape = {}) {
   ctx.restore();
 }
 
+function premovePreview() {
+  const pieces = new Map(game.board().flat().filter(Boolean).map(piece => [piece.square, { ...piece }]));
+  const squares = new Set();
+  for (const move of premoveQueue) {
+    const piece = pieces.get(move.from);
+    squares.add(move.from);
+    squares.add(move.to);
+    if (!piece || piece.color !== userColor) continue;
+    pieces.delete(move.from);
+    pieces.set(move.to, { ...piece, square: move.to });
+  }
+  return { pieces, squares };
+}
+
 /** What the board shows in play mode. */
 function playView() {
+  const preview = premovePreview();
   const last = lastMove();
   const checkmate = game.isCheckmate();
   const losingColor = game.turn();
   const winningColor = losingColor === "w" ? "b" : "w";
   return {
-    pieces: game.board().flat().filter(Boolean),
+    pieces: [...preview.pieces.values()],
+    premoveSquares: preview.squares,
     highlights: new Set([selected].filter(Boolean)),
     lastMoveSquares: checkmate ? new Set() : new Set([last?.from, last?.to].filter(Boolean)),
     mateIcons: checkmate ? [
@@ -644,7 +726,7 @@ function playView() {
     suggestedMoves,
     markedArrows,
     animation: computerMoveAnimation,
-    drag: drag && selected ? { from: selected, piece: game.get(selected), x: drag.x, y: drag.y } : null,
+    drag: drag && selected ? { from: selected, piece: drag.piece, x: drag.x, y: drag.y } : null,
   };
 }
 
@@ -660,7 +742,7 @@ function redraw() {
       const [x, y, w, h] = cellRect(...squareCell(square));
       ctx.fillStyle = squareColor(square);
       ctx.fillRect(x, y, w, h);
-      const overlay = squareOverlay(square, view.lastMoveSquares, view.highlights);
+      const overlay = squareOverlay(square, view.lastMoveSquares, view.highlights, view.premoveSquares);
       if (overlay) {
         ctx.fillStyle = overlay;
         ctx.fillRect(x, y, w, h);
@@ -755,6 +837,7 @@ function animateComputerMove(move) {
     if (animation.progress === 1) computerMoveAnimation = null;
     redraw();
     if (computerMoveAnimation === animation) requestAnimationFrame(frame);
+    else attemptPremove();
   };
   requestAnimationFrame(frame);
 }
@@ -773,13 +856,18 @@ function drawEvalBar() {
   ui.evalLabel.style.color = whiteAhead ? "#403d39" : "#ffffff";
 }
 
-function updateMaterialDisplay() {
+function materialByColor() {
   const material = { w: 0, b: 0 };
   for (const row of game.board()) {
     for (const piece of row) {
       if (piece) material[piece.color] += MATERIAL_VALUES[piece.type] || 0;
     }
   }
+  return material;
+}
+
+function updateMaterialDisplay() {
+  const material = materialByColor();
   const difference = material.w - material.b;
   const leader = difference > 0 ? "w" : difference < 0 ? "b" : null;
   const advantage = Math.abs(difference);
@@ -852,7 +940,17 @@ function updateMoveList() {
 // ------------------------------------------------------------ user input
 
 function userCanMove() {
-  return !thinking && !computerMoveAnimation && !promoCancel && game.turn() === userColor && !game.isGameOver();
+  return !thinking && !computerMoveAnimation && !promoCancel && !puzzleFinished &&
+    game.turn() === userColor && !game.isGameOver();
+}
+
+function canQueuePremove() {
+  return !puzzleFinished && !game.isGameOver() &&
+    (game.turn() !== userColor || computerMoveAnimation !== null);
+}
+
+function premovePieceAt(square) {
+  return premovePreview().pieces.get(square);
 }
 
 function legalTargets(square) {
@@ -872,6 +970,11 @@ function onContextMenu(e) {
 function onPress(e) {
   if (e.button === 2) {
     e.preventDefault();
+    if (premoveQueue.length) {
+      premoveQueue.length = 0;
+      redraw();
+      return;
+    }
     const point = canvasPoint(e);
     const square = squareAt(point.x, point.y);
     if (!square) return;
@@ -882,16 +985,25 @@ function onPress(e) {
   if (e.button !== 0) return;
   const point = canvasPoint(e);
   const square = squareAt(point.x, point.y);
-  if (!square || !userCanMove()) return;
-  if (selected && legalTargets(selected).has(square)) {
-    tryMove(selected, square);
-    return;
+  const canMove = userCanMove();
+  const canPremove = canQueuePremove();
+  if (!square || (!canMove && !canPremove)) return;
+  const targetPiece = canPremove ? premovePieceAt(square) : game.get(square);
+  if (selected && square !== selected) {
+    if (canMove && legalTargets(selected).has(square)) {
+      tryMove(selected, square);
+      return;
+    }
+    if (canPremove && (!targetPiece || targetPiece.color !== userColor)) {
+      queuePremove(selected, square);
+      return;
+    }
   }
-  const piece = game.get(square);
-  if (piece && piece.color === game.turn()) {
+  const piece = canPremove ? premovePieceAt(square) : game.get(square);
+  if (piece && piece.color === userColor) {
     dragStartedSelected = selected === square;
     selected = square;
-    drag = point;
+    drag = { ...point, piece: { ...piece } };
     ui.canvas.setPointerCapture(e.pointerId);
     ui.canvas.style.cursor = "grabbing";
     redraw();
@@ -906,16 +1018,20 @@ function onMotion(e) {
   if (rightDrag) return;
   const point = canvasPoint(e);
   if (drag) {
-    drag = point;
+    drag = { ...point, piece: drag.piece };
     redraw();
     return;
   }
   const square = squareAt(point.x, point.y);
-  const piece = square && game.get(square);
   const canMove = userCanMove();
-  const overPiece = piece && piece.color === game.turn();
-  const overTarget = selected && legalTargets(selected).has(square);
-  ui.canvas.style.cursor = canMove && overPiece ? "grab" : canMove && overTarget ? "pointer" : "default";
+  const canPremove = canQueuePremove();
+  const piece = square && (canPremove ? premovePieceAt(square) : game.get(square));
+  const overPiece = piece && piece.color === userColor;
+  const overTarget = selected && (canMove
+    ? legalTargets(selected).has(square)
+    : canPremove && square !== selected);
+  ui.canvas.style.cursor = (canMove || canPremove) && overPiece ? "grab" :
+    (canMove || canPremove) && overTarget ? "pointer" : "default";
 }
 
 function onRelease(e) {
@@ -942,22 +1058,59 @@ function onRelease(e) {
   ui.canvas.style.cursor = "grab";
   const point = canvasPoint(e);
   const square = squareAt(point.x, point.y);
-  if (square && square !== selected && legalTargets(selected).has(square)) {
-    tryMove(selected, square);
+  if (square && square !== selected) {
+    if (userCanMove() && legalTargets(selected).has(square)) {
+      tryMove(selected, square);
+    }
+    else if (canQueuePremove()) queuePremove(selected, square);
+    else {
+      if (wasAlreadySelected && square === selected) selected = null;
+      redraw();
+    }
   } else {
     if (wasAlreadySelected && square === selected) selected = null;
     redraw();  // snap the piece back; it stays selected for click-to-move
   }
 }
 
-async function tryMove(from, to) {
+function queuePremove(from, to) {
+  premoveQueue.push({ from, to });
+  selected = null;
+  drag = null;
+  dragStartedSelected = false;
+  ui.canvas.style.cursor = "grab";
+  redraw();
+}
+
+function attemptPremove() {
+  if (!premoveQueue.length || thinking || computerMoveAnimation || puzzleFinished ||
+      game.turn() !== userColor || game.isGameOver()) return;
+  const move = premoveQueue.shift();
+  const valid = game.moves({ square: move.from, verbose: true }).some(candidate => candidate.to === move.to);
+  if (!valid) {
+    premoveQueue.length = 0;
+    selected = null;
+    redraw();
+    return;
+  }
+  const held = selected ? { selected, drag, dragStartedSelected } : null;
+  selected = move.from;
+  tryMove(move.from, move.to, held);
+}
+
+async function tryMove(from, to, held = null) {
   const candidates = game.moves({ square: from, verbose: true }).filter(m => m.to === to);
   if (!candidates.length) return;
   let promotion;
   if (candidates.some(m => m.promotion)) {  // one candidate per piece type
-    redraw();
-    promotion = await askPromotion(game.turn());
+    if (ui.alwaysPromoteToQueen.checked) {
+      promotion = "q";
+    } else {
+      redraw();
+      promotion = await askPromotion(game.turn());
+    }
     if (!promotion) {
+      premoveQueue.length = 0;
       selected = null;
       redraw();
       return;
@@ -965,9 +1118,18 @@ async function tryMove(from, to) {
   }
   selected = null;
   drag = null;
+  dragStartedSelected = false;
   rightDrag = null;
   computerMoveAnimation = null;
   const move = game.move({ from, to, promotion });
+  if (held?.drag) {
+    selected = held.selected;
+    drag = held.drag;
+    dragStartedSelected = held.dragStartedSelected;
+  } else if (held && game.get(held.selected)?.color === userColor) {
+    selected = held.selected;
+    dragStartedSelected = held.dragStartedSelected;
+  }
   markedSquares.clear();
   markedArrows.length = 0;
   playMoveSound(move);
@@ -1008,16 +1170,22 @@ function askPromotion(color) {
 
 // ------------------------------------------------------------- game flow
 
-function newGame(fen = START_FEN) {
+function newGame(fen = mode === "puzzle" ? puzzleStartFen : START_FEN) {
   const choice = document.querySelector("input[name=playAs]:checked").value;
   userColor = choice === "random" ? (Math.random() < 0.5 ? "w" : "b") : (choice === "white" ? "w" : "b");
   startGame(fen);
 }
 
+function restartPuzzle() {
+  if (mode === "puzzle") newGame(puzzleStartFen);
+}
+
 /** Start a game from fen with the user playing userColor. */
 function startGame(fen) {
   gen++;
+  puzzleFinished = false;
   computerMoveAnimation = null;
+  premoveQueue.length = 0;
   promoCancel?.();
   if (ui.gameOver.open) ui.gameOver.close();
   flipped = userColor === "b";
@@ -1039,9 +1207,19 @@ function afterPositionChange() {
   redraw();
   updateMaterialDisplay();
   updateMoveList();
-  requestEval();
-  requestSuggestedMoves();
   const result = outcome();
+  if (result && premoveQueue.length) {
+    premoveQueue.length = 0;
+    redraw();
+  }
+  requestAnalysis();
+  if (puzzleFinished) return;
+  if (mode === "puzzle" && result) {
+    const won = (result.reason === "checkmate" && result.winner === userColor) ||
+      (puzzleGoal === "draw" && result.winner === null);
+    finishPuzzle(won, result.reason);
+    return;
+  }
   if (result) {
     showGameOver(result);
   } else if (game.turn() !== userColor) {
@@ -1055,10 +1233,11 @@ function afterPositionChange() {
 }
 
 function undo() {
-  if (!game.history().length || promoCancel) return;
+  if (!game.history().length || promoCancel || puzzleFinished) return;
   gen++;
   computerMoveAnimation = null;
   markedArrows.length = 0;
+  premoveQueue.length = 0;
   thinking = false;
   opponent.stop();
   game.undo();
@@ -1082,6 +1261,7 @@ function outcome() {
   if (game.isInsufficientMaterial()) return { winner: null, reason: "insufficient material" };
   if (game.isThreefoldRepetition()) return { winner: null, reason: "repetition" };
   if (game.isDrawByFiftyMoves()) return { winner: null, reason: "50-move rule" };
+  if (game.isDraw()) return { winner: null, reason: "draw" };
   return null;
 }
 
@@ -1097,10 +1277,38 @@ function showGameOver({ winner, reason }) {
   else if (winner === userColor) text = `You win by ${reason}!`;
   else text = `Stockfish wins by ${reason}.`;
   setStatus(`Game over — ${text}  (${resultString()})`);
+  openGameOver(text, "Game over");
+}
+
+function finishPuzzle(won, reason) {
+  if (puzzleFinished) return;
+  puzzleFinished = true;
+  premoveQueue.length = 0;
+  puzzleProgress.push(won);
+  renderPuzzleProgress();
+  gen++;
+  thinking = false;
+  opponent.stop();
+  coach.stop();
+  analysisRequest++;
+  suggestedMoves = [];
+  redraw();
+  const wins = puzzleProgress.filter(Boolean).length;
+  const text = wins >= 5 ? "You win this puzzle." :
+    won ? `Puzzle solved (${reason}).` : `Puzzle lost (${reason}).`;
+  setStatus(text);
+  openGameOver(text, "Puzzle complete");
+}
+
+function openGameOver(text, title) {
   const token = gen;
   setTimeout(() => {
-    if (token !== gen || ui.gameOver.open || mode !== "play") return;
+    if (token !== gen || ui.gameOver.open) return;
+    ui.gameOverTitle.textContent = title;
     ui.gameOverText.textContent = text;
+    const inPuzzle = mode === "puzzle";
+    ui.gameOverRestart.value = inPuzzle ? "restart" : "new";
+    ui.gameOverRestart.textContent = inPuzzle ? "Restart puzzle" : "New game";
     ui.gameOver.returnValue = "";
     ui.gameOver.showModal();
   }, 400);
@@ -1157,21 +1365,31 @@ function onEngineMove(uci) {
   afterPositionChange();
 }
 
-function requestSuggestedMoves() {
-  const request = ++suggestionRequest;
+function requestAnalysis() {
+  const request = ++analysisRequest;
   suggestedMoves = [];
-  if (!ui.showSuggestedMoves.checked || game.turn() !== userColor || game.isGameOver()) {
+  const result = outcome();
+  if (result) {
+    if (result.winner === null) evalInfo = [0.5, "½"];
+    else evalInfo = result.winner === "w" ? [1, "1-0"] : [0, "0-1"];
+    drawEvalBar();
     redraw();
     return;
   }
+  const turn = game.turn();
+  const needEval = ui.showEval.checked || mode === "puzzle";
+  const needSuggestions = ui.showSuggestedMoves.checked && turn === userColor;
+  redraw();
+  if (!needEval && !needSuggestions) return;
 
   const fen = game.fen();
-  const legalMoves = game.moves({ verbose: true });
+  const position = enginePosition();
+  const legalMoves = needSuggestions ? game.moves({ verbose: true }) : [];
   runBg(coach, async e => {
     const linesByDepth = new Map();
-    e.configure({ ...FULL_STRENGTH, MultiPV: MAX_SUGGESTED_MOVES });
+    e.configure({ ...FULL_STRENGTH, MultiPV: needSuggestions ? MAX_SUGGESTED_MOVES : 1 });
     try {
-      await e.analyse(fen, SUGGESTED_MOVE_TIME, info => {
+      await e.analyse(position, EVAL_TIME_MS, info => {
         if (!linesByDepth.has(info.depth)) linesByDepth.set(info.depth, new Map());
         linesByDepth.get(info.depth).set(info.multipv, info);
       });
@@ -1179,58 +1397,62 @@ function requestSuggestedMoves() {
       e.configure({ MultiPV: 1 });
     }
 
-    const expectedLines = Math.min(MAX_SUGGESTED_MOVES, legalMoves.length);
+    const expectedLines = needSuggestions ? Math.min(MAX_SUGGESTED_MOVES, legalMoves.length) : 1;
     const depths = [...linesByDepth.keys()].sort((a, b) => b - a);
     const depth = depths.find(candidateDepth => linesByDepth.get(candidateDepth).size >= expectedLines) ?? depths[0];
-    if (depth === undefined) return [];
-    const lines = [...linesByDepth.get(depth).values()]
+    const lines = depth === undefined ? [] : [...linesByDepth.get(depth).values()]
       .sort((a, b) => a.multipv - b.multipv)
       .slice(0, MAX_SUGGESTED_MOVES);
-    if (!lines.length) return [];
-
-    const bestScore = scoreInCentipawns(lines[0].score);
-    const seen = new Set();
+    const bestLine = lines.find(line => line.multipv === 1);
+    const score = bestLine ? whitePov(bestLine.score, turn) : null;
     const arrows = [];
-    for (const line of lines) {
-      const gap = Math.max(0, bestScore - scoreInCentipawns(line.score));
-      if (gap > 50) continue;
-      const move = legalMoves.find(candidate => candidate.lan === line.pv[0]);
-      if (!move) continue;
-      const key = `${move.from}-${move.to}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      arrows.push({
-        from: move.from,
-        to: move.to,
-        color: suggestedArrowColor(gap),
-      });
+    if (needSuggestions && lines.length) {
+      const bestScore = scoreInCentipawns(lines[0].score);
+      const seen = new Set();
+      for (const line of lines) {
+        const gap = Math.max(0, bestScore - scoreInCentipawns(line.score));
+        if (gap > 50) continue;
+        const move = legalMoves.find(candidate => candidate.lan === line.pv[0]);
+        if (!move) continue;
+        const key = `${move.from}-${move.to}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        arrows.push({
+          from: move.from,
+          to: move.to,
+          color: suggestedArrowColor(gap),
+        });
+      }
     }
-    return arrows;
-  }, arrows => {
-    if (request !== suggestionRequest || !ui.showSuggestedMoves.checked || game.turn() !== userColor || game.fen() !== fen) return;
-    suggestedMoves = arrows;
+    return { score, arrows };
+  }, analysis => {
+    if (request !== analysisRequest || game.fen() !== fen) return;
+    const { score, arrows } = analysis;
+    if (score) {
+      evalInfo = scoreToBar(score);
+      if (ui.showEval.checked) drawEvalBar();
+      if (mode === "puzzle" && !puzzleFinished && ui.endPuzzlesEarly.checked) {
+        const playerScore = userColor === "w" ? score : { ...score, value: -score.value };
+        const evaluation = scoreInCentipawns(playerScore);
+        if (puzzleGoal === "draw") {
+          if (evaluation < -100) finishPuzzle(false, "evaluation more than 1.0 in Stockfish's favor");
+        } else if (puzzleGoal === "win") {
+          if (evaluation < 100) {
+            finishPuzzle(false, "evaluation below 1.0");
+          } else {
+            const material = materialByColor();
+            const computerColor = userColor === "w" ? "b" : "w";
+            if (evaluation >= 900 && material[userColor] - material[computerColor] >= 6 &&
+                material[computerColor] < 5) {
+              finishPuzzle(true, "winning position");
+            }
+          }
+        }
+      }
+    }
+    if (request !== analysisRequest) return;
+    suggestedMoves = ui.showSuggestedMoves.checked && game.turn() === userColor ? arrows : [];
     redraw();
-  });
-}
-
-function requestEval() {
-  if (!ui.showEval.checked) return;
-  const result = outcome();
-  if (result) {
-    if (result.winner === null) evalInfo = [0.5, "½"];
-    else evalInfo = result.winner === "w" ? [1, "1-0"] : [0, "0-1"];
-    drawEvalBar();
-    return;
-  }
-  const position = enginePosition(), turn = game.turn();
-  runBg(coach, async e => {
-    e.configure(FULL_STRENGTH);
-    const { score } = await e.go(position, 300);
-    return whitePov(score, turn);
-  }, score => {
-    if (!score) return;
-    evalInfo = scoreToBar(score);
-    drawEvalBar();
   });
 }
 
@@ -1289,17 +1511,39 @@ async function copyText(text, message) {
 
 // ------------------------------------------------------------------ start
 
-buildUi();
-loadPieceImages();
-const initialFen = new URLSearchParams(window.location.search).get("fen");
-if (!initialFen) {
-  newGame();
-} else {
-  const { ok, error } = validateFen(initialFen);
-  if (ok) {
-    newGame(initialFen);
+const urlParams = new URLSearchParams(window.location.search);
+const initialFen = urlParams.get("fen");
+const initialGoal = urlParams.get("goal");
+const initialColor = urlParams.get("color");
+let fenColor = null;
+const startupMessages = [];
+if (initialGoal !== null) {
+  if (initialGoal === "win" || initialGoal === "draw") {
+    puzzleGoal = initialGoal;
+    mode = "puzzle";
   } else {
-    newGame();
-    setStatus(`Invalid FEN URL parameter: ${error}`);
+    startupMessages.push(`Invalid goal URL parameter: ${initialGoal}`);
   }
 }
+if (initialFen) {
+  const { ok, error } = validateFen(initialFen);
+  if (ok) {
+    fenColor = initialFen.split(/\s+/)[1] === "b" ? "black" : "white";
+    playStartFen = initialFen;
+    puzzleStartFen = initialFen;
+  } else {
+    startupMessages.push(`Invalid FEN URL parameter: ${error}`);
+  }
+}
+if (initialColor !== null && initialColor !== "black" && initialColor !== "white") {
+  startupMessages.push(`Invalid color URL parameter: ${initialColor}`);
+}
+
+buildUi();
+const playerColor = initialColor === "black" || initialColor === "white" ? initialColor : fenColor;
+if (playerColor) {
+  document.querySelector(`input[name=playAs][value="${playerColor}"]`).checked = true;
+}
+loadPieceImages();
+newGame(mode === "puzzle" ? puzzleStartFen : playStartFen);
+if (startupMessages.length) setStatus(startupMessages.join(" "));

@@ -35,10 +35,24 @@
       </header>
 
       <nav class="tabs" role="tablist">
-        <button role="tab" id="tabPlay" aria-selected="true" aria-controls="playPanel">Play</button>
+        <button role="tab" id="tabPlay" aria-selected="true" aria-controls="modePanel">Play</button>
+        <button role="tab" id="tabPuzzle" aria-selected="false" aria-controls="modePanel">Puzzle</button>
       </nav>
 
-      <div class="mode-panel" id="playPanel" role="tabpanel">
+      <div class="mode-panel" id="modePanel" role="tabpanel" aria-labelledby="tabPlay">
+        <div class="row puzzle-options" id="puzzleOptions" hidden>
+          <label for="puzzleGoal">Goal:</label>
+          <select id="puzzleGoal">
+            <option value="win">Win</option>
+            <option value="draw">Draw</option>
+          </select>
+        </div>
+        <fieldset class="card" id="puzzleProgressCard" hidden>
+          <legend>Progress</legend>
+          <div class="puzzle-progress" id="puzzleProgress" aria-label="Puzzle attempts"></div>
+          <p class="puzzle-progress-count" id="puzzleProgressCount">0 / 5 solved</p>
+        </fieldset>
+
         <fieldset class="card">
           <legend>Game</legend>
           <div class="row">
@@ -78,21 +92,21 @@
 
         <fieldset class="card">
           <legend>Training</legend>
+          <label class="check"><input type="checkbox" id="alwaysPromoteToQueen"> Always promote to queen</label>
+          <label class="check"><input type="checkbox" id="endPuzzlesEarly"> End puzzles early</label>
           <label class="check"><input type="checkbox" id="showEval" checked> Show evaluation bar</label>
           <label class="check"><input type="checkbox" id="showMoves" checked> Show legal moves</label>
           <label class="check"><input type="checkbox" id="showSuggestedMoves"> Show suggested moves</label>
         </fieldset>
 
-        <fieldset class="card moves-card">
-          <legend>Moves</legend>
+        <details class="card moves-card">
+          <summary>Moves</summary>
           <ol class="moves" id="moves"></ol>
-        </fieldset>
-
-        <p class="keys">Shortcuts: <kbd>N</kbd> new game · <kbd>Z</kbd> undo · <kbd>F</kbd> flip</p>
+        </details>
       </div>
 
-      <fieldset class="card">
-        <legend>Engine &amp; appearance</legend>
+      <details class="card">
+        <summary>Engine &amp; appearance</summary>
         <div class="grid2">
           <label for="engine">Engine:</label>
           <select id="engine">
@@ -104,16 +118,21 @@
           <label for="theme">Board:</label>
           <select id="theme"></select>
         </div>
+      </details>
+
+      <fieldset class="card">
+        <legend>Help</legend>
+        <p class="keys">Shortcuts: <kbd>N</kbd> new game · <kbd>Z</kbd> undo · <kbd>F</kbd> flip</p>
       </fieldset>
     </aside>
   </main>
 
   <dialog id="gameOver">
     <form method="dialog">
-      <h2>Game over</h2>
+      <h2 id="gameOverTitle">Game over</h2>
       <p id="gameOverText"></p>
       <div class="buttons">
-        <button value="new" class="primary">New game</button>
+        <button id="gameOverRestart" value="new" class="primary">New game</button>
         <button value="close">Close</button>
       </div>
     </form>

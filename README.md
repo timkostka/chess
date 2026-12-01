@@ -13,15 +13,16 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.a
 - Engine: Stockfish 19 **Lite** (1.8 MB, default) or **Full** (99 MB download, strongest; only fetched when chosen)
 - Stockfish strength: Skill Level 0–20 or an Elo limit (1320–3190), adjustable think time
 - Undo (takes back your move and Stockfish's reply)
-- Training aids: Hint arrow with its own adjustable strength (Skill Level 0–20 or Elo; 20 = best move),
-  full-strength evaluation bar
+- Full-strength evaluation bar and suggested-move arrows
 - Move list, save/copy PGN, copy FEN
 - Load a position from a URL-encoded FEN using `?fen=...` (defaults to the starting position)
+- Puzzle mode with win or draw goals, progress tracking, and restartable FEN positions; add
+  `?goal=win` or `?goal=draw` to open a puzzle directly
 - Appearance: 8 piece sets (default "neo", see [pieces/README.md](pieces/README.md)) plus Unicode,
   and 4 board colours (default chess.com-style green)
 - Settings are remembered in the browser
 
-Shortcuts: <kbd>N</kbd> new game, <kbd>Z</kbd> / <kbd>Ctrl+Z</kbd> undo, <kbd>H</kbd> hint, <kbd>F</kbd> flip.
+Shortcuts: <kbd>N</kbd> new game, <kbd>Z</kbd> / <kbd>Ctrl+Z</kbd> undo, <kbd>F</kbd> flip.
 
 ## Run locally
 

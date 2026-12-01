@@ -47,6 +47,9 @@ body {
   justify-content: center;
   align-items: start;
   padding: 16px;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .board-area {
@@ -188,6 +191,11 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .title {
@@ -218,6 +226,14 @@ body {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+.card > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
 
 .row {
   display: flex;
@@ -225,6 +241,7 @@ body {
   align-items: center;
   gap: 6px 10px;
 }
+.puzzle-options[hidden], #puzzleProgressCard[hidden] { display: none; }
 .row label, .check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 
 .grid2 {
@@ -293,6 +310,10 @@ button.primary:hover { background: var(--accent-hover); }
 .moves .num { color: var(--muted); text-align: right; padding-right: 8px; }
 .moves .last { font-weight: 700; color: var(--accent); }
 
+.puzzle-progress { display: flex; flex-wrap: wrap; gap: 4px; min-height: 32px; }
+.puzzle-progress img { width: 32px; height: 32px; object-fit: contain; }
+.puzzle-progress-count { margin: 0; color: var(--muted); font-size: 12px; }
+
 .keys { margin: 0; color: var(--muted); font-size: 12px; }
 kbd {
   font: 11px ui-monospace, monospace;
@@ -353,6 +374,19 @@ dialog p { margin: 0 0 16px; font-size: 15px; }
     --board: min(calc(100vh - 80px), calc(100vw - 32px - 40px));
     --board: min(calc(100dvh - 80px), calc(100vw - 32px - 40px));
   }
-  .app { grid-template-columns: minmax(0, 1fr); justify-items: center; }
-  .panel { width: 100%; max-width: calc(var(--board) + 40px); }
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+  .panel {
+    width: 100%;
+    max-width: calc(var(--board) + 40px);
+    max-height: none;
+    min-height: auto;
+    overflow: visible;
+  }
 }
