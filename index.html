@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chess Trainer</title>
-  <meta name="description" content="Play and train against Stockfish in your browser.">
+  <meta name="description" content="Play and train against Stockfish, or analyze a chess position on screen.">
   <meta name="apple-mobile-web-app-title" content="Chess Trainer">
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
   <link rel="icon" type="image/png" href="pieces/neo/wN.png">
@@ -37,72 +37,118 @@
       <nav class="tabs" role="tablist">
         <button role="tab" id="tabPlay" aria-selected="true" aria-controls="modePanel">Play</button>
         <button role="tab" id="tabPuzzle" aria-selected="false" aria-controls="modePanel">Puzzle</button>
+        <button role="tab" id="tabShadow" aria-selected="false" aria-controls="modePanel">Shadow</button>
       </nav>
 
       <div class="mode-panel" id="modePanel" role="tabpanel" aria-labelledby="tabPlay">
-        <div class="row puzzle-options" id="puzzleOptions" hidden>
-          <label for="puzzleGoal">Goal:</label>
-          <select id="puzzleGoal">
-            <option value="win">Win</option>
-            <option value="draw">Draw</option>
-          </select>
-        </div>
-        <fieldset class="card" id="puzzleProgressCard" hidden>
-          <legend>Progress</legend>
-          <div class="puzzle-progress" id="puzzleProgress" aria-label="Puzzle attempts"></div>
-          <p class="puzzle-progress-count" id="puzzleProgressCount">0 / 5 solved</p>
-        </fieldset>
-
-        <fieldset class="card">
-          <legend>Game</legend>
-          <div class="row">
-            <span>Play as:</span>
-            <label><input type="radio" name="playAs" value="white" checked> White</label>
-            <label><input type="radio" name="playAs" value="black"> Black</label>
-            <label><input type="radio" name="playAs" value="random"> Random</label>
-          </div>
-          <div class="buttons">
-            <button id="newGame" title="New game (N)">New game</button>
-            <button id="undo" title="Undo move (Z)">Undo move</button>
-            <button id="flip" title="Flip board (F)">Flip board</button>
-            <button id="savePgn">Save PGN…</button>
-            <button id="copyFen">Copy FEN</button>
-            <button id="copyPgn">Copy PGN</button>
-          </div>
-        </fieldset>
-
-        <fieldset class="card">
-          <legend>Stockfish strength</legend>
-          <label class="slider">
-            <span>Skill level (0 = weakest, 20 = full): <output id="oppLevelOut">5</output></span>
-            <input type="range" id="oppLevel" min="0" max="20" value="5">
-          </label>
-          <div class="row">
-            <label><input type="checkbox" id="oppLimit"> Limit to Elo</label>
-            <input type="number" id="oppElo" min="1320" max="3190" step="50" value="1500" disabled>
-          </div>
-          <div class="row">
-            <label for="thinkTime">Think time (s):</label>
-            <select id="thinkTime">
-              <option>0.1</option><option>0.3</option><option selected>0.5</option>
-              <option>1</option><option>2</option><option>5</option>
+        <div id="playOptions">
+          <div class="row puzzle-options" id="puzzleOptions" hidden>
+            <label for="puzzleGoal">Goal:</label>
+            <select id="puzzleGoal">
+              <option value="win">Win</option>
+              <option value="draw">Draw</option>
             </select>
           </div>
-        </fieldset>
+          <fieldset class="card" id="puzzleProgressCard" hidden>
+            <legend>Progress</legend>
+            <div class="puzzle-progress" id="puzzleProgress" aria-label="Puzzle attempts"></div>
+            <p class="puzzle-progress-count" id="puzzleProgressCount">0 / 5 solved</p>
+          </fieldset>
 
-        <fieldset class="card">
-          <legend>Training</legend>
-          <label class="check"><input type="checkbox" id="alwaysPromoteToQueen"> Always promote to queen</label>
-          <label class="check"><input type="checkbox" id="endPuzzlesEarly"> End puzzles early</label>
-          <label class="check"><input type="checkbox" id="showEval" checked> Show evaluation bar</label>
-          <label class="check"><input type="checkbox" id="showMoves" checked> Show legal moves</label>
-          <label class="check"><input type="checkbox" id="showSuggestedMoves"> Show suggested moves</label>
-        </fieldset>
+          <fieldset class="card">
+            <legend>Game</legend>
+            <div class="row">
+              <span>Play as:</span>
+              <label><input type="radio" name="playAs" value="white" checked> White</label>
+              <label><input type="radio" name="playAs" value="black"> Black</label>
+              <label><input type="radio" name="playAs" value="random"> Random</label>
+            </div>
+            <div class="buttons">
+              <button id="newGame" title="New game (N)">New game</button>
+              <button id="undo" title="Undo move (Z)">Undo move</button>
+              <button id="flip" title="Flip board (F)">Flip board</button>
+              <button id="savePgn">Save PGN…</button>
+              <button id="copyFen">Copy FEN</button>
+              <button id="copyPgn">Copy PGN</button>
+            </div>
+          </fieldset>
 
-        <details class="card moves-card">
-          <summary>Moves</summary>
-          <ol class="moves" id="moves"></ol>
-        </details>
+          <fieldset class="card">
+            <legend>Stockfish strength</legend>
+            <label class="slider">
+              <span>Skill level (0 = weakest, 20 = full): <output id="oppLevelOut">5</output></span>
+              <input type="range" id="oppLevel" min="0" max="20" value="5">
+            </label>
+            <div class="row">
+              <label><input type="checkbox" id="oppLimit"> Limit to Elo</label>
+              <input type="number" id="oppElo" min="1320" max="3190" step="50" value="1500" disabled>
+            </div>
+            <div class="row">
+              <label for="thinkTime">Think time (s):</label>
+              <select id="thinkTime">
+                <option>0.1</option><option>0.3</option><option selected>0.5</option>
+                <option>1</option><option>2</option><option>5</option>
+              </select>
+            </div>
+          </fieldset>
+
+          <fieldset class="card">
+            <legend>Training</legend>
+            <label class="check"><input type="checkbox" id="alwaysPromoteToQueen"> Always promote to queen</label>
+            <label class="check"><input type="checkbox" id="endPuzzlesEarly"> End puzzles early</label>
+            <label class="check"><input type="checkbox" id="showEval" checked> Show evaluation bar</label>
+            <label class="check"><input type="checkbox" id="showMoves" checked> Show legal moves</label>
+            <label class="check"><input type="checkbox" id="showSuggestedMoves"> Show suggested moves</label>
+          </fieldset>
+
+          <details class="card moves-card">
+            <summary>Moves</summary>
+            <ol class="moves" id="moves"></ol>
+          </details>
+        </div>
+
+        <fieldset class="card shadow-options" id="shadowOptions" hidden>
+          <legend>Shadow</legend>
+          <button type="button" class="primary" id="watchWindow">Watch window</button>
+          <button type="button" id="stopWatching" hidden>Stop watching</button>
+          <div class="row">
+            <span>Who is on bottom?</span>
+            <label><input type="radio" id="shadowBottomWhite" name="shadowBottom" value="w" checked> White</label>
+            <label><input type="radio" id="shadowBottomBlack" name="shadowBottom" value="b"> Black</label>
+          </div>
+          <div class="row">
+            <span>Next to move?</span>
+            <label><input type="radio" id="shadowTurnWhite" name="shadowTurn" value="w" checked> White</label>
+            <label><input type="radio" id="shadowTurnBlack" name="shadowTurn" value="b"> Black</label>
+          </div>
+          <div class="grid2">
+            <label for="shadowDepth">Engine depth:</label>
+            <select id="shadowDepth">
+              <option value="8">8</option><option value="10">10</option>
+              <option value="12" selected>12</option><option value="14">14</option>
+              <option value="16">16</option><option value="18">18</option><option value="20">20</option>
+            </select>
+            <label for="shadowThinkTime">Thinking time (s):</label>
+            <select id="shadowThinkTime">
+              <option value="0.25">0.25</option><option value="0.5">0.5</option>
+              <option value="1" selected>1</option><option value="2">2</option>
+              <option value="3">3</option><option value="5">5</option>
+            </select>
+          </div>
+          <span class="shadow-field-label">Current capture</span>
+          <canvas class="shadow-capture-preview" id="shadowCapturePreview" width="1" height="1" hidden
+            aria-label="Latest captured board region"></canvas>
+          <p class="shadow-conversion-status" id="shadowConversionStatus" data-state="waiting" role="status">
+            Not watching yet.
+          </p>
+          <span class="shadow-field-label">FEN</span>
+          <pre class="shadow-fen" id="shadowFen">—</pre>
+          <p class="shadow-help">
+            Select a screen area containing the board. Recognition runs on-device; set the bottom side
+            and next turn manually if needed. Castling rights and move counters are not visible in a
+            screenshot.
+          </p>
+        </fieldset>
       </div>
 
       <details class="card">
@@ -134,6 +180,21 @@
       <div class="buttons">
         <button id="gameOverRestart" value="new" class="primary">New game</button>
         <button value="close">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="watchDialog" class="watch-dialog">
+    <form method="dialog">
+      <h2>Select a board</h2>
+      <p>Drag a box around the full 8×8 chessboard, then choose Use selection.</p>
+      <div class="capture-preview" id="capturePreview">
+        <video id="captureVideo" autoplay muted playsinline></video>
+        <canvas id="selectionCanvas" aria-label="Drag to select the chessboard"></canvas>
+      </div>
+      <div class="buttons watch-actions">
+        <button type="button" id="useSelection" class="primary" disabled>Use selection</button>
+        <button value="cancel">Cancel</button>
       </div>
     </form>
   </dialog>

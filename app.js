@@ -3,6 +3,7 @@
 // as a WebAssembly UCI engine in Web Workers (vendor/, see README.md).
 
 import { Chess, validateFen } from "./vendor/chess.js/chess.js";
+import * as vision from "./vision.js";
 
 // Board colour themes: [light, dark]
 const THEMES = {
@@ -13,12 +14,15 @@ const THEMES = {
 };
 const RIGHT_DRAG_ARROW = "#FFAB00A3";
 const RIGHT_DRAG_ARROW_SHAPE = { shaftWidth: 0.225, headWidth: 0.52, headLength: 0.36, startOffset: 0.375 };
+const SUGGESTED_ARROW_SHAPE = { shaftWidth: 0.170, headWidth: 0.416, headLength: 0.288, startOffset: 0.375 };
+const STRAIGHT_KNIGHT_ARROW = true;
 const RIGHT_CLICK_OVERLAY = "#EB6150CB";
 const LAST_MOVE_OVERLAY = "#FFFF3380";
 const LEGAL_MOVE_DOT = "#00000024";
 const DRAG_HOVER_SQUARE = "#FFFFFFA6";
-const SUGGESTED_ARROW_BEST = "#ff000080";
-const SUGGESTED_ARROW_50CP = "#0000ff40";
+const SUGGESTED_ARROW_BEST = "#D0000090";
+const SUGGESTED_ARROW_CUTOFF = "#0000C010";
+const SUGGESTED_MOVE_CUTOFF = 100;
 const MAX_SUGGESTED_MOVES = 5;
 const EVAL_TIME_MS = 100;
 
@@ -60,10 +64,10 @@ function scoreInCentipawns(score) {
 }
 
 function suggestedArrowColor(gap) {
-  const progress = Math.min(gap, 50) / 50;
+  const progress = Math.min(gap, SUGGESTED_MOVE_CUTOFF) / SUGGESTED_MOVE_CUTOFF;
   const channels = [1, 3, 5, 7].map(index => {
     const best = parseInt(SUGGESTED_ARROW_BEST.slice(index, index + 2), 16);
-    const atLimit = parseInt(SUGGESTED_ARROW_50CP.slice(index, index + 2), 16);
+    const atLimit = parseInt(SUGGESTED_ARROW_CUTOFF.slice(index, index + 2), 16);
     return Math.round(best + (atLimit - best) * progress);
   });
   return `#${channels.map(channel => channel.toString(16).padStart(2, "0")).join("")}`;
@@ -172,8 +176,8 @@ class Engine {
     return { move: best && best !== "(none)" ? best : null, score };
   }
 
-  /** Search a position for movetime ms, calling onInfo({multipv, depth, score, pv}) as lines come in. */
-  async analyse({ fen, moves }, movetime, onInfo) {
+  /** Search to the selected limits, calling onInfo({multipv, depth, score, pv}) as lines come in. */
+  async analyse({ fen, moves }, { depth, movetime }, onInfo) {
     const done = this.waitFor("bestmove", line => {
       if (!line.startsWith("info ") || !line.includes(" pv ") || /\b(lower|upper)bound\b/.test(line)) return;
       const score = line.match(/\bscore (cp|mate) (-?\d+)/);
@@ -187,7 +191,10 @@ class Engine {
       });
     });
     this.send(`position fen ${fen}${moves.length ? " moves " + moves.join(" ") : ""}`);
-    this.send(`go movetime ${Math.round(movetime)}`);
+    const limits = [];
+    if (depth) limits.push(`depth ${Math.round(depth)}`);
+    if (movetime) limits.push(`movetime ${Math.round(movetime)}`);
+    this.send(`go ${limits.join(" ")}`);
     const best = (await done).split(" ")[1];
     return best && best !== "(none)" ? best : null;
   }
@@ -229,6 +236,21 @@ let puzzleStartFen = START_FEN;
 let playStartFen = START_FEN;
 let puzzleProgress = [];
 let puzzleFinished = false;
+let shadowStream = null;
+let pendingShadowStream = null;
+let shadowRect = null;
+let shadowCaptureTimer = null;
+let previousShadowFrame = null;
+let processedShadowFrame = null;
+let pendingShadowCapture = null;
+let shadowProcessing = false;
+let shadowBoard = null;
+let shadowVisionResult = null;
+let selectionStart = null;
+let selectionRect = null;
+const shadowCaptureCanvas = document.createElement("canvas");
+const shadowCompareCanvas = document.createElement("canvas");
+shadowCompareCanvas.width = shadowCompareCanvas.height = 96;
 const moveSounds = Object.fromEntries(
   [
     ["normal", "move-self.mp3"],
@@ -282,14 +304,33 @@ const ui = {
   showMoves: $("showMoves"),
   showSuggestedMoves: $("showSuggestedMoves"),
   modePanel: $("modePanel"),
+  playOptions: $("playOptions"),
+  shadowOptions: $("shadowOptions"),
   tabPlay: $("tabPlay"),
   tabPuzzle: $("tabPuzzle"),
+  tabShadow: $("tabShadow"),
   puzzleOptions: $("puzzleOptions"),
   puzzleGoal: $("puzzleGoal"),
   puzzleProgressCard: $("puzzleProgressCard"),
   puzzleProgress: $("puzzleProgress"),
   puzzleProgressCount: $("puzzleProgressCount"),
   newGame: $("newGame"),
+  watchWindow: $("watchWindow"),
+  stopWatching: $("stopWatching"),
+  shadowCapturePreview: $("shadowCapturePreview"),
+  shadowConversionStatus: $("shadowConversionStatus"),
+  shadowFen: $("shadowFen"),
+  shadowBottomWhite: $("shadowBottomWhite"),
+  shadowBottomBlack: $("shadowBottomBlack"),
+  shadowTurnWhite: $("shadowTurnWhite"),
+  shadowTurnBlack: $("shadowTurnBlack"),
+  shadowDepth: $("shadowDepth"),
+  shadowThinkTime: $("shadowThinkTime"),
+  watchDialog: $("watchDialog"),
+  capturePreview: $("capturePreview"),
+  captureVideo: $("captureVideo"),
+  selectionCanvas: $("selectionCanvas"),
+  useSelection: $("useSelection"),
 };
 const ctx = ui.canvas.getContext("2d");
 let sq = 0;  // square size in canvas pixels
@@ -343,6 +384,25 @@ function buildUi() {
   $("copyPgn").onclick = () => copyText(buildPgn(), "PGN copied to clipboard.");
   ui.tabPlay.onclick = () => selectMode("play");
   ui.tabPuzzle.onclick = () => selectMode("puzzle");
+  ui.tabShadow.onclick = () => selectMode("shadow");
+  ui.watchWindow.onclick = chooseWatchWindow;
+  ui.stopWatching.onclick = stopWatching;
+  ui.useSelection.onclick = useSelectedArea;
+  for (const input of [ui.shadowBottomWhite, ui.shadowBottomBlack, ui.shadowTurnWhite, ui.shadowTurnBlack]) {
+    input.onchange = applyShadowOptions;
+  }
+  for (const input of [ui.shadowDepth, ui.shadowThinkTime]) {
+    input.onchange = () => {
+      if (mode === "shadow") requestAnalysis();
+    };
+  }
+  ui.selectionCanvas.addEventListener("pointerdown", onSelectionStart);
+  ui.selectionCanvas.addEventListener("pointermove", onSelectionMove);
+  ui.selectionCanvas.addEventListener("pointerup", onSelectionEnd);
+  ui.selectionCanvas.addEventListener("pointercancel", onSelectionEnd);
+  ui.watchDialog.addEventListener("close", discardPendingStream);
+  ui.captureVideo.addEventListener("loadedmetadata", resizeSelectionPreview);
+  window.addEventListener("resize", resizeSelectionPreview);
   ui.puzzleGoal.onchange = () => {
     puzzleGoal = ui.puzzleGoal.value;
     puzzleProgress = [];
@@ -379,21 +439,336 @@ function buildUi() {
 
 function updateModeUi() {
   const isPuzzle = mode === "puzzle";
-  ui.tabPlay.setAttribute("aria-selected", String(!isPuzzle));
+  const isShadow = mode === "shadow";
+  ui.tabPlay.setAttribute("aria-selected", String(!isPuzzle && !isShadow));
   ui.tabPuzzle.setAttribute("aria-selected", String(isPuzzle));
-  ui.modePanel.setAttribute("aria-labelledby", isPuzzle ? "tabPuzzle" : "tabPlay");
+  ui.tabShadow.setAttribute("aria-selected", String(isShadow));
+  ui.modePanel.setAttribute("aria-labelledby", isPuzzle ? "tabPuzzle" : isShadow ? "tabShadow" : "tabPlay");
+  ui.playOptions.hidden = isShadow;
+  ui.shadowOptions.hidden = !isShadow;
   ui.puzzleOptions.hidden = !isPuzzle;
   ui.puzzleProgressCard.hidden = !isPuzzle;
-  ui.newGame.textContent = isPuzzle ? "Restart puzzle" : "New game";
+  ui.newGame.textContent = isPuzzle ? "Restart puzzle" : isShadow ? "Reset board" : "New game";
   ui.puzzleGoal.value = puzzleGoal;
   updateEvalVisibility();
 }
 
 function selectMode(nextMode) {
   if (mode === nextMode) return;
+  const leavingShadow = mode === "shadow" && nextMode !== "shadow";
+  if (leavingShadow) stopWatching();
   mode = nextMode;
   updateModeUi();
-  newGame(mode === "puzzle" ? puzzleStartFen : playStartFen);
+  newGame(mode === "puzzle" ? puzzleStartFen : mode === "shadow" ? START_FEN : playStartFen);
+}
+
+async function chooseWatchWindow() {
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    setShadowFeedback("Screen sharing is not available in this browser or context.", "error");
+    setStatus("Screen sharing is not available in this browser or context.");
+    return;
+  }
+  ui.watchWindow.disabled = true;
+  try {
+    pendingShadowStream = await navigator.mediaDevices.getDisplayMedia({
+      video: { cursor: "never" },
+      audio: false,
+    });
+    ui.captureVideo.srcObject = pendingShadowStream;
+    await ui.captureVideo.play();
+    ui.watchDialog.showModal();
+    resizeSelectionPreview();
+  } catch (error) {
+    discardPendingStream();
+    setShadowFeedback(`Could not start screen sharing: ${error.message || error}`, "error");
+    setStatus(`Could not start screen sharing: ${error.message || error}`);
+  } finally {
+    ui.watchWindow.disabled = false;
+  }
+}
+
+function resizeSelectionPreview() {
+  const { videoWidth, videoHeight } = ui.captureVideo;
+  if (!videoWidth || !videoHeight || !ui.watchDialog.open) return;
+  const scale = Math.min(
+    window.innerWidth * 0.88 / videoWidth,
+    window.innerHeight * 0.72 / videoHeight,
+    1
+  );
+  const width = Math.max(1, Math.round(videoWidth * scale));
+  const height = Math.max(1, Math.round(videoHeight * scale));
+  ui.capturePreview.style.width = `${width}px`;
+  ui.capturePreview.style.height = `${height}px`;
+  ui.selectionCanvas.width = width;
+  ui.selectionCanvas.height = height;
+  drawSelectionOverlay();
+}
+
+function selectionPoint(event) {
+  const rect = ui.selectionCanvas.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(ui.selectionCanvas.width, (event.clientX - rect.left) * ui.selectionCanvas.width / rect.width)),
+    y: Math.max(0, Math.min(ui.selectionCanvas.height, (event.clientY - rect.top) * ui.selectionCanvas.height / rect.height)),
+  };
+}
+
+function onSelectionStart(event) {
+  if (event.button !== 0) return;
+  selectionStart = selectionPoint(event);
+  selectionRect = null;
+  ui.useSelection.disabled = true;
+  ui.selectionCanvas.setPointerCapture(event.pointerId);
+  drawSelectionOverlay();
+}
+
+function onSelectionMove(event) {
+  if (!selectionStart) return;
+  const point = selectionPoint(event);
+  selectionRect = {
+    x: Math.min(selectionStart.x, point.x),
+    y: Math.min(selectionStart.y, point.y),
+    width: Math.abs(point.x - selectionStart.x),
+    height: Math.abs(point.y - selectionStart.y),
+  };
+  drawSelectionOverlay();
+}
+
+function onSelectionEnd(event) {
+  if (!selectionStart) return;
+  onSelectionMove(event);
+  selectionStart = null;
+  ui.useSelection.disabled = !selectionRect || selectionRect.width < 24 || selectionRect.height < 24;
+}
+
+function drawSelectionOverlay() {
+  const canvas = ui.selectionCanvas;
+  const context = canvas.getContext("2d");
+  if (!context || !canvas.width || !canvas.height) return;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "rgb(0 0 0 / 0.45)";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  if (!selectionRect) return;
+  context.clearRect(selectionRect.x, selectionRect.y, selectionRect.width, selectionRect.height);
+  context.strokeStyle = "#81b64c";
+  context.lineWidth = Math.max(2, canvas.width / 500);
+  context.strokeRect(selectionRect.x, selectionRect.y, selectionRect.width, selectionRect.height);
+}
+
+function useSelectedArea() {
+  if (!pendingShadowStream || !selectionRect || !ui.captureVideo.videoWidth) return;
+  const scaleX = ui.captureVideo.videoWidth / ui.selectionCanvas.width;
+  const scaleY = ui.captureVideo.videoHeight / ui.selectionCanvas.height;
+  shadowRect = {
+    x: Math.round(selectionRect.x * scaleX),
+    y: Math.round(selectionRect.y * scaleY),
+    width: Math.round(selectionRect.width * scaleX),
+    height: Math.round(selectionRect.height * scaleY),
+  };
+  shadowStream = pendingShadowStream;
+  pendingShadowStream = null;
+  shadowBoard = null;
+  shadowVisionResult = null;
+  pendingShadowCapture = null;
+  previousShadowFrame = null;
+  processedShadowFrame = null;
+  ui.watchDialog.close();
+  ui.watchWindow.hidden = true;
+  ui.stopWatching.hidden = false;
+  ui.shadowCapturePreview.hidden = true;
+  setShadowFeedback("Waiting for a stable capture…", "waiting", "—");
+  shadowStream.getVideoTracks().forEach(track => track.addEventListener("ended", stopWatching, { once: true }));
+  startShadowCapture();
+}
+
+function discardPendingStream() {
+  const cancelled = Boolean(pendingShadowStream);
+  pendingShadowStream?.getTracks().forEach(track => track.stop());
+  pendingShadowStream = null;
+  if (!shadowStream) ui.captureVideo.srcObject = null;
+  selectionStart = null;
+  selectionRect = null;
+  ui.useSelection.disabled = true;
+  if (cancelled) setShadowFeedback("Screen selection cancelled.", "waiting");
+}
+
+function stopWatching() {
+  if (shadowCaptureTimer !== null) clearInterval(shadowCaptureTimer);
+  shadowCaptureTimer = null;
+  shadowStream?.getTracks().forEach(track => track.stop());
+  shadowStream = null;
+  shadowRect = null;
+  previousShadowFrame = null;
+  processedShadowFrame = null;
+  pendingShadowCapture = null;
+  if (ui.watchDialog.open) ui.watchDialog.close();
+  discardPendingStream();
+  ui.watchWindow.hidden = false;
+  ui.stopWatching.hidden = true;
+  if (mode === "shadow") {
+    setStatus("Screen watching stopped.");
+    if (ui.shadowConversionStatus.dataset.state === "waiting") {
+      setShadowFeedback("Screen watching stopped before conversion completed.", "waiting");
+    }
+  }
+}
+
+function startShadowCapture() {
+  if (!shadowStream || mode !== "shadow") return;
+  setShadowFeedback("Waiting for a stable capture…", "waiting");
+  setStatus("Watching the selected board. Waiting for a stable position…");
+  shadowCaptureTimer = setInterval(captureShadowFrame, 350);
+}
+
+function captureShadowFrame() {
+  const video = ui.captureVideo;
+  if (!shadowStream || !shadowRect || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+  const scale = Math.min(1, 768 / Math.max(shadowRect.width, shadowRect.height));
+  const width = Math.max(8, Math.round(shadowRect.width * scale));
+  const height = Math.max(8, Math.round(shadowRect.height * scale));
+  if (shadowCaptureCanvas.width !== width || shadowCaptureCanvas.height !== height) {
+    shadowCaptureCanvas.width = width;
+    shadowCaptureCanvas.height = height;
+  }
+  const context = shadowCaptureCanvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(video, shadowRect.x, shadowRect.y, shadowRect.width, shadowRect.height, 0, 0, width, height);
+  const preview = ui.shadowCapturePreview;
+  if (preview.width !== width || preview.height !== height) {
+    preview.width = width;
+    preview.height = height;
+  }
+  preview.getContext("2d").drawImage(shadowCaptureCanvas, 0, 0, width, height);
+  preview.hidden = false;
+  const image = context.getImageData(0, 0, width, height);
+  const comparisonContext = shadowCompareCanvas.getContext("2d", { willReadFrequently: true });
+  comparisonContext.drawImage(shadowCaptureCanvas, 0, 0, 96, 96);
+  const comparison = comparisonContext.getImageData(0, 0, 96, 96).data;
+  const stable = previousShadowFrame && similarFrames(previousShadowFrame, comparison);
+  previousShadowFrame = comparison;
+  if (!stable) {
+    setShadowFeedback("Waiting for a stable capture…", "waiting");
+    return;
+  }
+
+  const signature = frameSignature(comparison);
+  if (signature === processedShadowFrame) return;
+  if (shadowProcessing) {
+    pendingShadowCapture = { image, signature };
+    return;
+  }
+  processShadowCapture(image, signature);
+}
+
+async function processShadowCapture(image, signature) {
+  const stream = shadowStream;
+  if (!stream || mode !== "shadow") return;
+  shadowProcessing = true;
+  processedShadowFrame = signature;
+  setShadowFeedback("Converting stable capture…", "waiting");
+  try {
+    const captureCanvas = document.createElement("canvas");
+    captureCanvas.width = image.width;
+    captureCanvas.height = image.height;
+    captureCanvas.getContext("2d", { willReadFrequently: true }).putImageData(image, 0, 0);
+    const blob = await new Promise((resolve, reject) => {
+      captureCanvas.toBlob(result => result ? resolve(result) : reject(new Error("Could not encode the capture.")), "image/png");
+    });
+    const prepared = await vision.loadImage(blob);
+    if (shadowStream !== stream || mode !== "shadow") return;
+    if (!shadowBoard) {
+      shadowBoard = vision.detectBoard(prepared);
+      if (!shadowBoard) throw new Error("No board found. Select a crop that includes the full board.");
+    }
+    const result = await vision.readBoard(prepared, shadowBoard);
+    if (shadowStream !== stream || mode !== "shadow") return;
+    shadowVisionResult = result;
+    showShadowPosition(result);
+  } catch (error) {
+    if (shadowStream === stream && mode === "shadow") {
+      const message = error.message || String(error);
+      setShadowFeedback(`Could not convert capture: ${message}`, "error", "—");
+      setStatus(`Shadow could not read this board: ${message}`);
+    }
+  } finally {
+    shadowProcessing = false;
+    const pending = pendingShadowCapture;
+    pendingShadowCapture = null;
+    if (pending && shadowStream && mode === "shadow" && pending.signature !== processedShadowFrame) {
+      processShadowCapture(pending.image, pending.signature);
+    }
+  }
+}
+
+function setShadowFeedback(message, state, fen) {
+  if (ui.shadowConversionStatus.textContent !== message) {
+    ui.shadowConversionStatus.textContent = message;
+  }
+  ui.shadowConversionStatus.dataset.state = state;
+  if (fen !== undefined) ui.shadowFen.textContent = fen;
+}
+
+function similarFrames(previous, current) {
+  let changed = 0;
+  const pixels = current.length / 4;
+  for (let i = 0; i < current.length; i += 4) {
+    if (Math.max(
+      Math.abs(previous[i] - current[i]),
+      Math.abs(previous[i + 1] - current[i + 1]),
+      Math.abs(previous[i + 2] - current[i + 2])
+    ) > 14) changed++;
+  }
+  return changed / pixels < 0.02;
+}
+
+function frameSignature(image) {
+  let hash = 2166136261;
+  for (let i = 0; i < image.length; i += 4) {
+    hash ^= image[i] >> 4;
+    hash = Math.imul(hash, 16777619);
+    hash ^= image[i + 1] >> 4;
+    hash = Math.imul(hash, 16777619);
+    hash ^= image[i + 2] >> 4;
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function applyShadowOptions() {
+  if (shadowVisionResult) showShadowPosition(shadowVisionResult);
+}
+
+function showShadowPosition(result) {
+  const bottom = ui.shadowBottomBlack.checked ? "b" : "w";
+  const turn = ui.shadowTurnBlack.checked ? "b" : "w";
+  const placement = vision.placementFen(result.grid, bottom === "b");
+  const fen = `${placement} ${turn} - - 0 1`;
+  const { ok, error } = validateFen(fen);
+  if (!ok) {
+    setShadowFeedback(`Could not create a valid FEN: ${error}`, "error", fen);
+    setStatus(`Shadow could not create a valid FEN (${error}). Select the board tightly, excluding borders and coordinates.`);
+    return;
+  }
+  try {
+    userColor = turn;
+    flipped = bottom === "b";
+    if (game.fen() !== fen) {
+      gen++;
+      thinking = false;
+      opponent.stop();
+      premoveQueue.length = 0;
+      selected = null;
+      game.load(fen);
+      afterPositionChange();
+    } else {
+      redraw();
+    }
+    const uncertain = result.confidence.flat().filter(confidence => confidence < 0.55).length;
+    const detail = uncertain ? ` ${uncertain} square${uncertain === 1 ? "" : "s"} had low confidence.` : "";
+    setShadowFeedback(`Converted to FEN successfully.${detail}`, "success", fen);
+    setStatus(`Shadow position updated from the detected board.${detail}`);
+  } catch (error) {
+    setShadowFeedback(`Could not load generated FEN: ${error.message || error}`, "error", fen);
+    setStatus(`Shadow could not load this position: ${error.message || error}`);
+  }
 }
 
 function renderPuzzleProgress() {
@@ -541,7 +916,7 @@ function onShowEval() {
 
 const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime",
   "alwaysPromoteToQueen", "endPuzzlesEarly", "showEval", "showMoves",
-  "showSuggestedMoves", "pieceSet", "theme"];
+  "showSuggestedMoves", "pieceSet", "theme", "shadowDepth", "shadowThinkTime"];
 
 function loadSettings() {
   let saved;
@@ -667,6 +1042,15 @@ function drawMateIcon(square, image) {
 }
 
 function drawArrow(from, to, color, shape = {}) {
+  const [fromCol, fromRow] = squareCell(from);
+  const [toCol, toRow] = squareCell(to);
+  const deltaCol = toCol - fromCol, deltaRow = toRow - fromRow;
+  const isKnightMove = (Math.abs(deltaCol) === 1 && Math.abs(deltaRow) === 2) ||
+    (Math.abs(deltaCol) === 2 && Math.abs(deltaRow) === 1);
+  if (STRAIGHT_KNIGHT_ARROW && isKnightMove) {
+    drawKnightArrow(fromCol, fromRow, toCol, toRow, color, shape);
+    return;
+  }
   const [x1, y1] = squareCenter(from), [x2, y2] = squareCenter(to);
   const dx = x2 - x1, dy = y2 - y1;
   const length = Math.hypot(dx, dy);
@@ -688,6 +1072,45 @@ function drawArrow(from, to, color, shape = {}) {
   ctx.lineTo(0, half);
   ctx.closePath();
   ctx.fillStyle = color;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawKnightArrow(fromCol, fromRow, toCol, toRow, color, shape) {
+  const x1 = (fromCol + 0.5) * sq, y1 = (fromRow + 0.5) * sq;
+  const x2 = (toCol + 0.5) * sq, y2 = (toRow + 0.5) * sq;
+  const bendX = Math.abs(toCol - fromCol) === 2 ? x2 : x1;
+  const bendY = Math.abs(toRow - fromRow) === 2 ? y2 : y1;
+  const startDx = bendX - x1, startDy = bendY - y1;
+  const startLength = Math.hypot(startDx, startDy);
+  const startOffset = sq * (shape.startOffset || 0);
+  const startX = x1 + startDx / startLength * startOffset;
+  const startY = y1 + startDy / startLength * startOffset;
+  const endDx = x2 - bendX, endDy = y2 - bendY;
+  const endLength = Math.hypot(endDx, endDy);
+  const unitX = endDx / endLength, unitY = endDy / endLength;
+  const headLength = Math.min(sq * (shape.headLength || 0.38), endLength);
+  const headBaseX = x2 - unitX * headLength;
+  const headBaseY = y2 - unitY * headLength;
+  const headHalf = sq * (shape.headWidth || 0.44) / 2;
+  const half = sq * (shape.shaftWidth || 0.16) / 2;
+
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = half * 2;
+  ctx.lineCap = "butt";
+  ctx.lineJoin = "miter";
+  ctx.beginPath();
+  ctx.moveTo(startX, startY);
+  ctx.lineTo(bendX, bendY);
+  ctx.lineTo(headBaseX, headBaseY);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(headBaseX - unitY * headHalf, headBaseY + unitX * headHalf);
+  ctx.lineTo(headBaseX + unitY * headHalf, headBaseY - unitX * headHalf);
+  ctx.closePath();
   ctx.fill();
   ctx.restore();
 }
@@ -808,7 +1231,7 @@ function redraw() {
   for (const icon of view.mateIcons) drawMateIcon(icon.square, icon.image);
 
   for (const move of view.suggestedMoves) {
-    drawArrow(move.from, move.to, move.color, RIGHT_DRAG_ARROW_SHAPE);
+    drawArrow(move.from, move.to, move.color, SUGGESTED_ARROW_SHAPE);
   }
   for (const arrow of view.markedArrows) {
     drawArrow(arrow.from, arrow.to, RIGHT_DRAG_ARROW, RIGHT_DRAG_ARROW_SHAPE);
@@ -940,7 +1363,7 @@ function updateMoveList() {
 // ------------------------------------------------------------ user input
 
 function userCanMove() {
-  return !thinking && !computerMoveAnimation && !promoCancel && !puzzleFinished &&
+  return mode !== "shadow" && !thinking && !computerMoveAnimation && !promoCancel && !puzzleFinished &&
     game.turn() === userColor && !game.isGameOver();
 }
 
@@ -1190,6 +1613,10 @@ function startGame(fen) {
   if (ui.gameOver.open) ui.gameOver.close();
   flipped = userColor === "b";
   game.load(fen);
+  if (mode === "shadow") {
+    userColor = game.turn();
+    flipped = false;
+  }
   selected = null;
   drag = null;
   rightDrag = null;
@@ -1214,6 +1641,10 @@ function afterPositionChange() {
   }
   requestAnalysis();
   if (puzzleFinished) return;
+  if (mode === "shadow") {
+    setStatus(`Shadow position — ${game.turn() === "w" ? "White" : "Black"} to move.`);
+    return;
+  }
   if (mode === "puzzle" && result) {
     const won = (result.reason === "checkmate" && result.winner === userColor) ||
       (puzzleGoal === "draw" && result.winner === null);
@@ -1367,6 +1798,7 @@ function onEngineMove(uci) {
 
 function requestAnalysis() {
   const request = ++analysisRequest;
+  if (mode === "shadow") coach?.stop();
   suggestedMoves = [];
   const result = outcome();
   if (result) {
@@ -1378,18 +1810,23 @@ function requestAnalysis() {
   }
   const turn = game.turn();
   const needEval = ui.showEval.checked || mode === "puzzle";
-  const needSuggestions = ui.showSuggestedMoves.checked && turn === userColor;
+  const needSuggestions = mode === "shadow" || (ui.showSuggestedMoves.checked && turn === userColor);
   redraw();
   if (!needEval && !needSuggestions) return;
 
   const fen = game.fen();
   const position = enginePosition();
   const legalMoves = needSuggestions ? game.moves({ verbose: true }) : [];
+  const searchLimits = mode === "shadow" ? {
+    depth: Number(ui.shadowDepth.value),
+    movetime: Number(ui.shadowThinkTime.value) * 1000,
+  } : { movetime: EVAL_TIME_MS };
   runBg(coach, async e => {
     const linesByDepth = new Map();
     e.configure({ ...FULL_STRENGTH, MultiPV: needSuggestions ? MAX_SUGGESTED_MOVES : 1 });
+    let bestMove;
     try {
-      await e.analyse(position, EVAL_TIME_MS, info => {
+      bestMove = await e.analyse(position, searchLimits, info => {
         if (!linesByDepth.has(info.depth)) linesByDepth.set(info.depth, new Map());
         linesByDepth.get(info.depth).set(info.multipv, info);
       });
@@ -1411,7 +1848,7 @@ function requestAnalysis() {
       const seen = new Set();
       for (const line of lines) {
         const gap = Math.max(0, bestScore - scoreInCentipawns(line.score));
-        if (gap > 50) continue;
+        if (gap > SUGGESTED_MOVE_CUTOFF) continue;
         const move = legalMoves.find(candidate => candidate.lan === line.pv[0]);
         if (!move) continue;
         const key = `${move.from}-${move.to}`;
@@ -1423,6 +1860,10 @@ function requestAnalysis() {
           color: suggestedArrowColor(gap),
         });
       }
+    }
+    if (!arrows.length && bestMove) {
+      const move = legalMoves.find(candidate => candidate.lan === bestMove);
+      if (move) arrows.push({ from: move.from, to: move.to, color: suggestedArrowColor(0) });
     }
     return { score, arrows };
   }, analysis => {
@@ -1451,7 +1892,8 @@ function requestAnalysis() {
       }
     }
     if (request !== analysisRequest) return;
-    suggestedMoves = ui.showSuggestedMoves.checked && game.turn() === userColor ? arrows : [];
+    suggestedMoves = mode === "shadow" || (ui.showSuggestedMoves.checked && game.turn() === userColor)
+      ? arrows : [];
     redraw();
   });
 }
