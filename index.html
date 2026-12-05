@@ -111,15 +111,31 @@
           <legend>Shadow</legend>
           <button type="button" class="primary" id="watchWindow">Watch window</button>
           <button type="button" id="stopWatching" hidden>Stop watching</button>
-          <div class="row">
-            <span>Who is on bottom?</span>
-            <label><input type="radio" id="shadowBottomWhite" name="shadowBottom" value="w" checked> White</label>
-            <label><input type="radio" id="shadowBottomBlack" name="shadowBottom" value="b"> Black</label>
+          <div class="shadow-selector-row">
+            <span>On bottom:</span>
+            <div class="shadow-radio-group" role="radiogroup" aria-label="Side on bottom">
+              <label class="shadow-radio-option">
+                <input type="radio" id="shadowBottomWhite" name="shadowBottom" value="w" checked>
+                <span>White</span>
+              </label>
+              <label class="shadow-radio-option">
+                <input type="radio" id="shadowBottomBlack" name="shadowBottom" value="b">
+                <span>Black</span>
+              </label>
+            </div>
           </div>
-          <div class="row">
-            <span>Next to move?</span>
-            <label><input type="radio" id="shadowTurnWhite" name="shadowTurn" value="w" checked> White</label>
-            <label><input type="radio" id="shadowTurnBlack" name="shadowTurn" value="b"> Black</label>
+          <div class="shadow-selector-row">
+            <span>Next to move:</span>
+            <div class="shadow-radio-group" role="radiogroup" aria-label="Next to move">
+              <label class="shadow-radio-option">
+                <input type="radio" id="shadowTurnWhite" name="shadowTurn" value="w" checked>
+                <span>White</span>
+              </label>
+              <label class="shadow-radio-option">
+                <input type="radio" id="shadowTurnBlack" name="shadowTurn" value="b">
+                <span>Black</span>
+              </label>
+            </div>
           </div>
           <div class="grid2">
             <label for="shadowDepth">Engine depth:</label>

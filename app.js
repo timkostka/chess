@@ -14,7 +14,8 @@ const THEMES = {
 };
 const RIGHT_DRAG_ARROW = "#FFAB00A3";
 const RIGHT_DRAG_ARROW_SHAPE = { shaftWidth: 0.225, headWidth: 0.52, headLength: 0.36, startOffset: 0.375 };
-const SUGGESTED_ARROW_SHAPE = { shaftWidth: 0.170, headWidth: 0.416, headLength: 0.288, startOffset: 0.375 };
+const SUGGESTED_ARROW_SHAPE = { shaftWidth: 0.225, headWidth: 0.52, headLength: 0.36, startOffset: 0.375 };
+// const SUGGESTED_ARROW_SHAPE = { shaftWidth: 0.170, headWidth: 0.416, headLength: 0.288, startOffset: 0.375 };
 const STRAIGHT_KNIGHT_ARROW = true;
 const RIGHT_CLICK_OVERLAY = "#EB6150CB";
 const LAST_MOVE_OVERLAY = "#FFFF3380";
@@ -1825,10 +1826,20 @@ function requestAnalysis() {
     const linesByDepth = new Map();
     e.configure({ ...FULL_STRENGTH, MultiPV: needSuggestions ? MAX_SUGGESTED_MOVES : 1 });
     let bestMove;
+    let liveBestMove = null;
     try {
       bestMove = await e.analyse(position, searchLimits, info => {
         if (!linesByDepth.has(info.depth)) linesByDepth.set(info.depth, new Map());
         linesByDepth.get(info.depth).set(info.multipv, info);
+        if (mode === "shadow" && info.multipv === 1 && info.pv[0] !== liveBestMove &&
+            request === analysisRequest && game.fen() === fen) {
+          const move = legalMoves.find(candidate => candidate.lan === info.pv[0]);
+          if (move) {
+            liveBestMove = info.pv[0];
+            suggestedMoves = [{ from: move.from, to: move.to, color: suggestedArrowColor(0) }];
+            redraw();
+          }
+        }
       });
     } finally {
       e.configure({ MultiPV: 1 });
