@@ -1,0 +1,101 @@
+{
+ "source": "rookognition PieceNet, exported by tools/export_rookognition.py",
+ "classes": [
+  "bB",
+  "bK",
+  "bN",
+  "bP",
+  "bQ",
+  "bR",
+  "none",
+  "wB",
+  "wK",
+  "wN",
+  "wP",
+  "wQ",
+  "wR"
+ ],
+ "size": 64,
+ "mean": 0.5,
+ "std": 0.5,
+ "layers": [
+  {
+   "type": "conv",
+   "cin": 3,
+   "cout": 21,
+   "w": 0,
+   "b": 567
+  },
+  {
+   "type": "conv",
+   "cin": 21,
+   "cout": 21,
+   "w": 588,
+   "b": 4557
+  },
+  {
+   "type": "maxpool"
+  },
+  {
+   "type": "conv",
+   "cin": 21,
+   "cout": 42,
+   "w": 4578,
+   "b": 12516
+  },
+  {
+   "type": "conv",
+   "cin": 42,
+   "cout": 42,
+   "w": 12558,
+   "b": 28434
+  },
+  {
+   "type": "maxpool"
+  },
+  {
+   "type": "conv",
+   "cin": 42,
+   "cout": 84,
+   "w": 28476,
+   "b": 60228
+  },
+  {
+   "type": "conv",
+   "cin": 84,
+   "cout": 84,
+   "w": 60312,
+   "b": 123816
+  },
+  {
+   "type": "maxpool"
+  },
+  {
+   "type": "conv",
+   "cin": 84,
+   "cout": 168,
+   "w": 123900,
+   "b": 250908
+  },
+  {
+   "type": "conv",
+   "cin": 168,
+   "cout": 168,
+   "w": 251076,
+   "b": 505092
+  },
+  {
+   "type": "maxpool"
+  },
+  {
+   "type": "gap"
+  },
+  {
+   "type": "linear",
+   "cin": 168,
+   "cout": 13,
+   "w": 505260,
+   "b": 507444
+  }
+ ]
+}

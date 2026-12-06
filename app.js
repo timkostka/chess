@@ -14,17 +14,17 @@ const THEMES = {
 };
 const RIGHT_DRAG_ARROW = "#FFAB00A3";
 const RIGHT_DRAG_ARROW_SHAPE = { shaftWidth: 0.225, headWidth: 0.52, headLength: 0.36, startOffset: 0.375 };
-const SUGGESTED_ARROW_SHAPE = { shaftWidth: 0.225, headWidth: 0.52, headLength: 0.36, startOffset: 0.375 };
-// const SUGGESTED_ARROW_SHAPE = { shaftWidth: 0.170, headWidth: 0.416, headLength: 0.288, startOffset: 0.375 };
-const STRAIGHT_KNIGHT_ARROW = true;
 const RIGHT_CLICK_OVERLAY = "#EB6150CB";
 const LAST_MOVE_OVERLAY = "#FFFF3380";
 const LEGAL_MOVE_DOT = "#00000024";
 const DRAG_HOVER_SQUARE = "#FFFFFFA6";
+// const SUGGESTED_ARROW_SHAPE = { shaftWidth: 0.170, headWidth: 0.416, headLength: 0.288, startOffset: 0.375 };
+const SUGGESTED_ARROW_SHAPE = { shaftWidth: 0.225, headWidth: 0.52, headLength: 0.36, startOffset: 0.375 };
 const SUGGESTED_ARROW_BEST = "#D0000090";
 const SUGGESTED_ARROW_CUTOFF = "#0000C010";
 const SUGGESTED_MOVE_CUTOFF = 100;
 const MAX_SUGGESTED_MOVES = 5;
+const STRAIGHT_KNIGHT_ARROW = true;
 const EVAL_TIME_MS = 100;
 
 // Piece images live in pieces/<set>/{w,b}{K,Q,R,B,N,P}.png (sets from lichess.org, see pieces/README.md).
@@ -238,17 +238,15 @@ let playStartFen = START_FEN;
 let puzzleProgress = [];
 let puzzleFinished = false;
 let shadowStream = null;
-let pendingShadowStream = null;
-let shadowRect = null;
 let shadowCaptureTimer = null;
-let previousShadowFrame = null;
-let processedShadowFrame = null;
-let pendingShadowCapture = null;
+let shadowBox = null;              // the board in the frame, {x, y, size} in frame pixels
+let previousShadowFrame = null;    // thumbnail of the watched area, to tell when it is still
+let processedShadowFrame = null;   // signature of the last thumbnail sent for reading
 let shadowProcessing = false;
-let shadowBoard = null;
+let lastBoardSearch = 0;
 let shadowVisionResult = null;
-let selectionStart = null;
-let selectionRect = null;
+const SHADOW_FRAME_MAX = 2560;     // longest side of the frames analysed
+const SHADOW_SEARCH_INTERVAL_MS = 1500;
 const shadowCaptureCanvas = document.createElement("canvas");
 const shadowCompareCanvas = document.createElement("canvas");
 shadowCompareCanvas.width = shadowCompareCanvas.height = 96;
@@ -327,11 +325,7 @@ const ui = {
   shadowTurnBlack: $("shadowTurnBlack"),
   shadowDepth: $("shadowDepth"),
   shadowThinkTime: $("shadowThinkTime"),
-  watchDialog: $("watchDialog"),
-  capturePreview: $("capturePreview"),
   captureVideo: $("captureVideo"),
-  selectionCanvas: $("selectionCanvas"),
-  useSelection: $("useSelection"),
 };
 const ctx = ui.canvas.getContext("2d");
 let sq = 0;  // square size in canvas pixels
@@ -388,7 +382,6 @@ function buildUi() {
   ui.tabShadow.onclick = () => selectMode("shadow");
   ui.watchWindow.onclick = chooseWatchWindow;
   ui.stopWatching.onclick = stopWatching;
-  ui.useSelection.onclick = useSelectedArea;
   for (const input of [ui.shadowBottomWhite, ui.shadowBottomBlack, ui.shadowTurnWhite, ui.shadowTurnBlack]) {
     input.onchange = applyShadowOptions;
   }
@@ -397,13 +390,6 @@ function buildUi() {
       if (mode === "shadow") requestAnalysis();
     };
   }
-  ui.selectionCanvas.addEventListener("pointerdown", onSelectionStart);
-  ui.selectionCanvas.addEventListener("pointermove", onSelectionMove);
-  ui.selectionCanvas.addEventListener("pointerup", onSelectionEnd);
-  ui.selectionCanvas.addEventListener("pointercancel", onSelectionEnd);
-  ui.watchDialog.addEventListener("close", discardPendingStream);
-  ui.captureVideo.addEventListener("loadedmetadata", resizeSelectionPreview);
-  window.addEventListener("resize", resizeSelectionPreview);
   ui.puzzleGoal.onchange = () => {
     puzzleGoal = ui.puzzleGoal.value;
     puzzleProgress = [];
@@ -471,16 +457,27 @@ async function chooseWatchWindow() {
   }
   ui.watchWindow.disabled = true;
   try {
-    pendingShadowStream = await navigator.mediaDevices.getDisplayMedia({
+    const stream = await navigator.mediaDevices.getDisplayMedia({
       video: { cursor: "never" },
       audio: false,
     });
-    ui.captureVideo.srcObject = pendingShadowStream;
+    if (mode !== "shadow") {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    shadowStream = stream;
+    ui.captureVideo.srcObject = stream;
     await ui.captureVideo.play();
-    ui.watchDialog.showModal();
-    resizeSelectionPreview();
+    resetShadowTracking();
+    shadowVisionResult = null;
+    ui.watchWindow.hidden = true;
+    ui.stopWatching.hidden = false;
+    ui.shadowCapturePreview.hidden = true;
+    setShadowFeedback("Looking for a chessboard in the shared screen…", "waiting", "—");
+    stream.getVideoTracks().forEach(track => track.addEventListener("ended", stopWatching, { once: true }));
+    startShadowCapture();
   } catch (error) {
-    discardPendingStream();
+    if (shadowStream) stopWatching();
     setShadowFeedback(`Could not start screen sharing: ${error.message || error}`, "error");
     setStatus(`Could not start screen sharing: ${error.message || error}`);
   } finally {
@@ -488,108 +485,12 @@ async function chooseWatchWindow() {
   }
 }
 
-function resizeSelectionPreview() {
-  const { videoWidth, videoHeight } = ui.captureVideo;
-  if (!videoWidth || !videoHeight || !ui.watchDialog.open) return;
-  const scale = Math.min(
-    window.innerWidth * 0.88 / videoWidth,
-    window.innerHeight * 0.72 / videoHeight,
-    1
-  );
-  const width = Math.max(1, Math.round(videoWidth * scale));
-  const height = Math.max(1, Math.round(videoHeight * scale));
-  ui.capturePreview.style.width = `${width}px`;
-  ui.capturePreview.style.height = `${height}px`;
-  ui.selectionCanvas.width = width;
-  ui.selectionCanvas.height = height;
-  drawSelectionOverlay();
-}
-
-function selectionPoint(event) {
-  const rect = ui.selectionCanvas.getBoundingClientRect();
-  return {
-    x: Math.max(0, Math.min(ui.selectionCanvas.width, (event.clientX - rect.left) * ui.selectionCanvas.width / rect.width)),
-    y: Math.max(0, Math.min(ui.selectionCanvas.height, (event.clientY - rect.top) * ui.selectionCanvas.height / rect.height)),
-  };
-}
-
-function onSelectionStart(event) {
-  if (event.button !== 0) return;
-  selectionStart = selectionPoint(event);
-  selectionRect = null;
-  ui.useSelection.disabled = true;
-  ui.selectionCanvas.setPointerCapture(event.pointerId);
-  drawSelectionOverlay();
-}
-
-function onSelectionMove(event) {
-  if (!selectionStart) return;
-  const point = selectionPoint(event);
-  selectionRect = {
-    x: Math.min(selectionStart.x, point.x),
-    y: Math.min(selectionStart.y, point.y),
-    width: Math.abs(point.x - selectionStart.x),
-    height: Math.abs(point.y - selectionStart.y),
-  };
-  drawSelectionOverlay();
-}
-
-function onSelectionEnd(event) {
-  if (!selectionStart) return;
-  onSelectionMove(event);
-  selectionStart = null;
-  ui.useSelection.disabled = !selectionRect || selectionRect.width < 24 || selectionRect.height < 24;
-}
-
-function drawSelectionOverlay() {
-  const canvas = ui.selectionCanvas;
-  const context = canvas.getContext("2d");
-  if (!context || !canvas.width || !canvas.height) return;
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = "rgb(0 0 0 / 0.45)";
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  if (!selectionRect) return;
-  context.clearRect(selectionRect.x, selectionRect.y, selectionRect.width, selectionRect.height);
-  context.strokeStyle = "#81b64c";
-  context.lineWidth = Math.max(2, canvas.width / 500);
-  context.strokeRect(selectionRect.x, selectionRect.y, selectionRect.width, selectionRect.height);
-}
-
-function useSelectedArea() {
-  if (!pendingShadowStream || !selectionRect || !ui.captureVideo.videoWidth) return;
-  const scaleX = ui.captureVideo.videoWidth / ui.selectionCanvas.width;
-  const scaleY = ui.captureVideo.videoHeight / ui.selectionCanvas.height;
-  shadowRect = {
-    x: Math.round(selectionRect.x * scaleX),
-    y: Math.round(selectionRect.y * scaleY),
-    width: Math.round(selectionRect.width * scaleX),
-    height: Math.round(selectionRect.height * scaleY),
-  };
-  shadowStream = pendingShadowStream;
-  pendingShadowStream = null;
-  shadowBoard = null;
-  shadowVisionResult = null;
-  pendingShadowCapture = null;
+/** Forget where the board was and what was last read, e.g. when the shared window changes size. */
+function resetShadowTracking() {
+  shadowBox = null;
   previousShadowFrame = null;
   processedShadowFrame = null;
-  ui.watchDialog.close();
-  ui.watchWindow.hidden = true;
-  ui.stopWatching.hidden = false;
-  ui.shadowCapturePreview.hidden = true;
-  setShadowFeedback("Waiting for a stable capture…", "waiting", "—");
-  shadowStream.getVideoTracks().forEach(track => track.addEventListener("ended", stopWatching, { once: true }));
-  startShadowCapture();
-}
-
-function discardPendingStream() {
-  const cancelled = Boolean(pendingShadowStream);
-  pendingShadowStream?.getTracks().forEach(track => track.stop());
-  pendingShadowStream = null;
-  if (!shadowStream) ui.captureVideo.srcObject = null;
-  selectionStart = null;
-  selectionRect = null;
-  ui.useSelection.disabled = true;
-  if (cancelled) setShadowFeedback("Screen selection cancelled.", "waiting");
+  lastBoardSearch = 0;
 }
 
 function stopWatching() {
@@ -597,106 +498,121 @@ function stopWatching() {
   shadowCaptureTimer = null;
   shadowStream?.getTracks().forEach(track => track.stop());
   shadowStream = null;
-  shadowRect = null;
-  previousShadowFrame = null;
-  processedShadowFrame = null;
-  pendingShadowCapture = null;
-  if (ui.watchDialog.open) ui.watchDialog.close();
-  discardPendingStream();
+  ui.captureVideo.srcObject = null;
+  resetShadowTracking();
   ui.watchWindow.hidden = false;
   ui.stopWatching.hidden = true;
   if (mode === "shadow") {
     setStatus("Screen watching stopped.");
     if (ui.shadowConversionStatus.dataset.state === "waiting") {
-      setShadowFeedback("Screen watching stopped before conversion completed.", "waiting");
+      setShadowFeedback("Screen watching stopped before a board was read.", "waiting");
     }
   }
 }
 
 function startShadowCapture() {
   if (!shadowStream || mode !== "shadow") return;
-  setShadowFeedback("Waiting for a stable capture…", "waiting");
-  setStatus("Watching the selected board. Waiting for a stable position…");
+  setStatus("Watching the shared screen. Looking for a chessboard…");
   shadowCaptureTimer = setInterval(captureShadowFrame, 350);
 }
 
+/**
+ * Every tick: once the watched area (the board, or the whole frame until a board is found) has
+ * stopped changing and differs from what was last read, send the frame to be read.
+ */
 function captureShadowFrame() {
   const video = ui.captureVideo;
-  if (!shadowStream || !shadowRect || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-  const scale = Math.min(1, 768 / Math.max(shadowRect.width, shadowRect.height));
-  const width = Math.max(8, Math.round(shadowRect.width * scale));
-  const height = Math.max(8, Math.round(shadowRect.height * scale));
+  if (!shadowStream || shadowProcessing || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+  const { videoWidth, videoHeight } = video;
+  if (!videoWidth || !videoHeight) return;
+  const scale = Math.min(1, SHADOW_FRAME_MAX / Math.max(videoWidth, videoHeight));
+  const width = Math.round(videoWidth * scale), height = Math.round(videoHeight * scale);
   if (shadowCaptureCanvas.width !== width || shadowCaptureCanvas.height !== height) {
+    // The shared window changed size, so the board has probably moved.
     shadowCaptureCanvas.width = width;
     shadowCaptureCanvas.height = height;
+    resetShadowTracking();
   }
-  const context = shadowCaptureCanvas.getContext("2d", { willReadFrequently: true });
-  context.drawImage(video, shadowRect.x, shadowRect.y, shadowRect.width, shadowRect.height, 0, 0, width, height);
-  const preview = ui.shadowCapturePreview;
-  if (preview.width !== width || preview.height !== height) {
-    preview.width = width;
-    preview.height = height;
-  }
-  preview.getContext("2d").drawImage(shadowCaptureCanvas, 0, 0, width, height);
-  preview.hidden = false;
-  const image = context.getImageData(0, 0, width, height);
+
+  const area = shadowBox
+    ? [shadowBox.x / scale, shadowBox.y / scale, shadowBox.size / scale, shadowBox.size / scale]
+    : [0, 0, videoWidth, videoHeight];
   const comparisonContext = shadowCompareCanvas.getContext("2d", { willReadFrequently: true });
-  comparisonContext.drawImage(shadowCaptureCanvas, 0, 0, 96, 96);
+  comparisonContext.drawImage(video, ...area, 0, 0, 96, 96);
   const comparison = comparisonContext.getImageData(0, 0, 96, 96).data;
   const stable = previousShadowFrame && similarFrames(previousShadowFrame, comparison);
   previousShadowFrame = comparison;
   if (!stable) {
-    setShadowFeedback("Waiting for a stable capture…", "waiting");
+    if (shadowBox) setShadowFeedback("Waiting for the board to settle…", "waiting");
     return;
   }
-
   const signature = frameSignature(comparison);
   if (signature === processedShadowFrame) return;
-  if (shadowProcessing) {
-    pendingShadowCapture = { image, signature };
-    return;
-  }
-  processShadowCapture(image, signature);
+  // Searching a whole frame takes a while; don't do it on every small change elsewhere on screen.
+  if (!shadowBox && performance.now() - lastBoardSearch < SHADOW_SEARCH_INTERVAL_MS) return;
+  processedShadowFrame = signature;
+
+  const context = shadowCaptureCanvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(video, 0, 0, width, height);
+  processShadowCapture(context.getImageData(0, 0, width, height));
 }
 
-async function processShadowCapture(image, signature) {
+async function processShadowCapture(image) {
   const stream = shadowStream;
   if (!stream || mode !== "shadow") return;
   shadowProcessing = true;
-  processedShadowFrame = signature;
-  setShadowFeedback("Converting stable capture…", "waiting");
+  if (!shadowBox) lastBoardSearch = performance.now();
+  if (!shadowVisionResult) {
+    setShadowFeedback(shadowBox ? "Reading the board…" : "Looking for a chessboard in the shared screen…", "waiting");
+  }
   try {
-    const captureCanvas = document.createElement("canvas");
-    captureCanvas.width = image.width;
-    captureCanvas.height = image.height;
-    captureCanvas.getContext("2d", { willReadFrequently: true }).putImageData(image, 0, 0);
-    const blob = await new Promise((resolve, reject) => {
-      captureCanvas.toBlob(result => result ? resolve(result) : reject(new Error("Could not encode the capture.")), "image/png");
-    });
-    const prepared = await vision.loadImage(blob);
+    const result = await vision.analyzeFrame(image, shadowBox);
     if (shadowStream !== stream || mode !== "shadow") return;
-    if (!shadowBoard) {
-      shadowBoard = vision.detectBoard(prepared);
-      if (!shadowBoard) throw new Error("No board found. Select a crop that includes the full board.");
+    if (!result.box) {
+      if (shadowBox) previousShadowFrame = null;  // from now on, watch the whole frame
+      shadowBox = null;
+      drawShadowPreview(null);
+      setShadowFeedback("No chessboard found in the shared screen yet. Make sure the whole board is visible.", "waiting");
+      setStatus("Watching the shared screen. Looking for a chessboard…");
+      return;
     }
-    const result = await vision.readBoard(prepared, shadowBoard);
-    if (shadowStream !== stream || mode !== "shadow") return;
+    if (!sameBox(shadowBox, result.box)) previousShadowFrame = null;  // from now on, watch the board
+    shadowBox = result.box;
+    drawShadowPreview(result.box);
     shadowVisionResult = result;
     showShadowPosition(result);
   } catch (error) {
     if (shadowStream === stream && mode === "shadow") {
       const message = error.message || String(error);
-      setShadowFeedback(`Could not convert capture: ${message}`, "error", "—");
+      setShadowFeedback(`Could not read the board: ${message}`, "error", "—");
       setStatus(`Shadow could not read this board: ${message}`);
     }
   } finally {
     shadowProcessing = false;
-    const pending = pendingShadowCapture;
-    pendingShadowCapture = null;
-    if (pending && shadowStream && mode === "shadow" && pending.signature !== processedShadowFrame) {
-      processShadowCapture(pending.image, pending.signature);
-    }
   }
+}
+
+function sameBox(a, b) {
+  return Boolean(a && b) && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.size - b.size) < 1;
+}
+
+/** Show the board just read (or, with no board, the whole analysed frame) in the panel. */
+function drawShadowPreview(box) {
+  const source = shadowCaptureCanvas;
+  const [sx, sy, sw, sh] = box ? [box.x, box.y, box.size, box.size] : [0, 0, source.width, source.height];
+  const scale = Math.min(1, 320 / Math.max(sw, sh));
+  const preview = ui.shadowCapturePreview;
+  const width = Math.max(1, Math.round(sw * scale)), height = Math.max(1, Math.round(sh * scale));
+  if (preview.width !== width || preview.height !== height) {
+    preview.width = width;
+    preview.height = height;
+  }
+  const context = preview.getContext("2d");
+  context.fillStyle = "#171614";
+  context.fillRect(0, 0, width, height);
+  context.imageSmoothingQuality = "high";
+  context.drawImage(source, sx, sy, sw, sh, 0, 0, width, height);
+  preview.hidden = false;
 }
 
 function setShadowFeedback(message, state, fen) {
@@ -745,7 +661,7 @@ function showShadowPosition(result) {
   const { ok, error } = validateFen(fen);
   if (!ok) {
     setShadowFeedback(`Could not create a valid FEN: ${error}`, "error", fen);
-    setStatus(`Shadow could not create a valid FEN (${error}). Select the board tightly, excluding borders and coordinates.`);
+    setStatus(`Shadow could not create a valid FEN (${error}). Check the side on bottom and the side to move.`);
     return;
   }
   try {

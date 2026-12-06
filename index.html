@@ -153,16 +153,16 @@
           </div>
           <span class="shadow-field-label">Current capture</span>
           <canvas class="shadow-capture-preview" id="shadowCapturePreview" width="1" height="1" hidden
-            aria-label="Latest captured board region"></canvas>
+            aria-label="The board found in the shared screen"></canvas>
           <p class="shadow-conversion-status" id="shadowConversionStatus" data-state="waiting" role="status">
             Not watching yet.
           </p>
           <span class="shadow-field-label">FEN</span>
           <pre class="shadow-fen" id="shadowFen">—</pre>
           <p class="shadow-help">
-            Select a screen area containing the board. Recognition runs on-device; set the bottom side
-            and next turn manually if needed. Castling rights and move counters are not visible in a
-            screenshot.
+            Share a window or screen that shows a chessboard; the board is found automatically.
+            Recognition runs on-device; set the bottom side and next turn manually if needed. Castling
+            rights and move counters are not visible in a screenshot.
           </p>
         </fieldset>
       </div>
@@ -200,20 +200,8 @@
     </form>
   </dialog>
 
-  <dialog id="watchDialog" class="watch-dialog">
-    <form method="dialog">
-      <h2>Select a board</h2>
-      <p>Drag a box around the full 8×8 chessboard, then choose Use selection.</p>
-      <div class="capture-preview" id="capturePreview">
-        <video id="captureVideo" autoplay muted playsinline></video>
-        <canvas id="selectionCanvas" aria-label="Drag to select the chessboard"></canvas>
-      </div>
-      <div class="buttons watch-actions">
-        <button type="button" id="useSelection" class="primary" disabled>Use selection</button>
-        <button value="cancel">Cancel</button>
-      </div>
-    </form>
-  </dialog>
+  <!-- Plays the shared screen for Shadow mode; kept rendered (not display:none) so frames keep coming. -->
+  <video id="captureVideo" class="capture-video" autoplay muted playsinline aria-hidden="true"></video>
 
   <script type="module" src="app.js"></script>
 </body>
