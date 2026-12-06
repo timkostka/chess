@@ -15,8 +15,12 @@ function getWorker() {
   worker = new Worker(new URL("vision/worker.js", import.meta.url), { type: "module" });
   worker.onmessage = ({ data }) => {
     const request = waiting.get(data.id);
-    waiting.delete(data.id);
     if (!request) return;
+    if (data.progress) {
+      request.onProgress?.(data);
+      return;
+    }
+    waiting.delete(data.id);
     if (data.error) request.reject(new Error(data.error));
     else request.resolve(data);
   };
@@ -35,11 +39,13 @@ function getWorker() {
  * Resolves to {box: null} when there is no board, otherwise {box, grid, confidence}: grid[row][col]
  * is "" or a code such as "wN", as displayed (row 0 at the top), with the model's probability in
  * confidence[row][col]. The frame's pixel buffer is handed to the worker and becomes unusable.
+ * onProgress({progress: "reading", box}) is called once the board is located, before its pieces
+ * are classified.
  */
-export function analyzeFrame(image, box) {
+export function analyzeFrame(image, box, onProgress) {
   return new Promise((resolve, reject) => {
     const id = nextId++;
-    waiting.set(id, { resolve, reject });
+    waiting.set(id, { resolve, reject, onProgress });
     const frame = { data: image.data, width: image.width, height: image.height };
     getWorker().postMessage({ id, image: frame, box }, [image.data.buffer]);
   });

@@ -218,6 +218,7 @@ const markedSquares = new Set();
 const markedArrows = [];
 let suggestedMoves = [];
 let analysisRequest = 0;
+let lastEngineRestart = -Infinity;
 let computerMoveAnimation = null;
 let drag = null;         // {x, y} pointer position (canvas pixels) while dragging
 let dragStartedSelected = false;
@@ -240,13 +241,16 @@ let puzzleFinished = false;
 let shadowStream = null;
 let shadowCaptureTimer = null;
 let shadowBox = null;              // the board in the frame, {x, y, size} in frame pixels
-let previousShadowFrame = null;    // thumbnail of the watched area, to tell when it is still
-let processedShadowFrame = null;   // signature of the last thumbnail sent for reading
+let previousShadowFrame = null;    // thumbnail of the watched area at the last tick
+let processedShadowFrame = null;   // thumbnail of the board as last read
+let searchedShadowFrame = null;    // thumbnail of the last whole frame searched without finding a board
 let shadowProcessing = false;
 let lastBoardSearch = 0;
 let shadowVisionResult = null;
 const SHADOW_FRAME_MAX = 2560;     // longest side of the frames analysed
 const SHADOW_SEARCH_INTERVAL_MS = 1500;
+const SHADOW_STILL = 0.02;         // share of thumbnail pixels that may change between ticks while "still"
+const SHADOW_CHANGED = 0.004;      // share that must differ from the last read for "the board changed"
 const shadowCaptureCanvas = document.createElement("canvas");
 const shadowCompareCanvas = document.createElement("canvas");
 shadowCompareCanvas.width = shadowCompareCanvas.height = 96;
@@ -318,6 +322,9 @@ const ui = {
   stopWatching: $("stopWatching"),
   shadowCapturePreview: $("shadowCapturePreview"),
   shadowConversionStatus: $("shadowConversionStatus"),
+  shadowProgress: $("shadowProgress"),
+  shadowSteps: $("shadowSteps"),
+  shadowStateLabel: $("shadowStateLabel"),
   shadowFen: $("shadowFen"),
   shadowBottomWhite: $("shadowBottomWhite"),
   shadowBottomBlack: $("shadowBottomBlack"),
@@ -449,9 +456,88 @@ function selectMode(nextMode) {
   newGame(mode === "puzzle" ? puzzleStartFen : mode === "shadow" ? START_FEN : playStartFen);
 }
 
+// ------------------------------------------------------------- shadow
+//
+// Shadow mode is a state machine:
+//
+//   idle ─▶ searching ─▶ detecting ─▶ finding ─▶ suggested
+//              ▲  (board located)  (position  (Stockfish
+//              │                    read)      done)  │
+//              └──── the board changes on screen ◀────┘
+//
+//   idle       not watching
+//   searching  waiting for the board to stop changing, then locating it in the frame
+//   detecting  classifying the 64 squares
+//   finding    Stockfish is searching the position
+//   suggested  the arrows on the board are Stockfish's final suggestions
+//   error      the board could not be read, the pieces don't form a legal position, or Stockfish
+//              failed; left like the other states when the board changes or an option is changed
+//
+// Each state lists the states it may move to. Events that arrive late (a search finishing after
+// the board has changed again, say) ask for a transition the state does not allow and are ignored.
+
+const SHADOW_STATES = {
+  idle: { label: "Not watching", step: -1, next: ["idle", "searching"] },
+  searching: { label: "Searching for board", step: 0, next: ["searching", "detecting", "error", "idle"] },
+  detecting: { label: "Detecting pieces", step: 1, next: ["searching", "finding", "suggested", "error", "idle"] },
+  finding: { label: "Finding moves", step: 2, next: ["searching", "finding", "suggested", "error", "idle"] },
+  suggested: { label: "Moves suggested", step: 3, next: ["searching", "finding", "suggested", "error", "idle"] },
+  error: { label: "Problem", step: -1, next: ["searching", "finding", "suggested", "error", "idle"] },
+};
+const SHADOW_STEPS = ["searching", "detecting", "finding", "suggested"];
+let shadowState = "idle";
+let shadowErrorStep = 0;    // the step that failed, while in "error"
+let shadowNotes = "";       // remarks about the position read (side to move changed, unsure squares)
+let shadowAnalysis = null;  // the latest Shadow search: {request, fen, done, detail}
+
+/** Move to `next` if the current state allows it; returns whether it did. */
+function setShadowState(next, detail = "") {
+  if (!SHADOW_STATES[shadowState].next.includes(next)) return false;
+  if (next === "error" && shadowState !== "error") shadowErrorStep = Math.max(0, SHADOW_STATES[shadowState].step);
+  shadowState = next;
+  renderShadowState(detail);
+  return true;
+}
+
+function renderShadowState(detail) {
+  const state = SHADOW_STATES[shadowState];
+  const step = shadowState === "error" ? shadowErrorStep : state.step;
+  ui.shadowProgress.dataset.state = shadowState;
+  [...ui.shadowSteps.children].forEach((item, i) => {
+    item.className = i < step ? "done" : i === step ? (shadowState === "error" ? "failed" : "active") : "";
+  });
+  ui.shadowStateLabel.textContent = shadowState === "error"
+    ? `Stopped at: ${SHADOW_STATES[SHADOW_STEPS[step]].label}`
+    : shadowState === "idle" ? state.label : `${state.label} (${step + 1}/4)`;
+  if (ui.shadowConversionStatus.textContent !== detail) ui.shadowConversionStatus.textContent = detail;
+}
+
+/** Called by requestAnalysis() when a Shadow search starts. */
+function shadowAnalysisStarted(request, fen) {
+  shadowAnalysis = { request, fen, done: false, detail: "" };
+  setShadowState("finding", `Stockfish is searching (depth ${ui.shadowDepth.value}, up to ${ui.shadowThinkTime.value} s).${noteText()}`);
+}
+
+/** Called by requestAnalysis() when a Shadow search has its final suggestions. */
+function shadowAnalysisFinished(request, fen, detail) {
+  if (shadowAnalysis?.request !== request) shadowAnalysis = { request, fen };
+  shadowAnalysis.done = true;
+  shadowAnalysis.detail = detail;
+  setShadowState("suggested", `${detail}${noteText()}`);
+}
+
+function shadowAnalysisFailed(request, error) {
+  if (shadowAnalysis?.request !== request) return;
+  setShadowState("error", `Stockfish could not search this position: ${error?.message || error}`);
+}
+
+function noteText() {
+  return shadowNotes ? ` ${shadowNotes}` : "";
+}
+
 async function chooseWatchWindow() {
   if (!navigator.mediaDevices?.getDisplayMedia) {
-    setShadowFeedback("Screen sharing is not available in this browser or context.", "error");
+    setShadowState("idle", "Screen sharing is not available in this browser or context.");
     setStatus("Screen sharing is not available in this browser or context.");
     return;
   }
@@ -470,15 +556,17 @@ async function chooseWatchWindow() {
     await ui.captureVideo.play();
     resetShadowTracking();
     shadowVisionResult = null;
+    shadowNotes = "";
+    ui.shadowFen.textContent = "—";
     ui.watchWindow.hidden = true;
     ui.stopWatching.hidden = false;
     ui.shadowCapturePreview.hidden = true;
-    setShadowFeedback("Looking for a chessboard in the shared screen…", "waiting", "—");
+    setShadowState("searching", "Looking for a chessboard in the shared screen…");
     stream.getVideoTracks().forEach(track => track.addEventListener("ended", stopWatching, { once: true }));
     startShadowCapture();
   } catch (error) {
     if (shadowStream) stopWatching();
-    setShadowFeedback(`Could not start screen sharing: ${error.message || error}`, "error");
+    setShadowState("idle", `Could not start screen sharing: ${error.message || error}`);
     setStatus(`Could not start screen sharing: ${error.message || error}`);
   } finally {
     ui.watchWindow.disabled = false;
@@ -490,6 +578,7 @@ function resetShadowTracking() {
   shadowBox = null;
   previousShadowFrame = null;
   processedShadowFrame = null;
+  searchedShadowFrame = null;
   lastBoardSearch = 0;
 }
 
@@ -502,12 +591,8 @@ function stopWatching() {
   resetShadowTracking();
   ui.watchWindow.hidden = false;
   ui.stopWatching.hidden = true;
-  if (mode === "shadow") {
-    setStatus("Screen watching stopped.");
-    if (ui.shadowConversionStatus.dataset.state === "waiting") {
-      setShadowFeedback("Screen watching stopped before a board was read.", "waiting");
-    }
-  }
+  setShadowState("idle", "Screen watching stopped.");
+  if (mode === "shadow") setStatus("Screen watching stopped.");
 }
 
 function startShadowCapture() {
@@ -517,8 +602,9 @@ function startShadowCapture() {
 }
 
 /**
- * Every tick: once the watched area (the board, or the whole frame until a board is found) has
- * stopped changing and differs from what was last read, send the frame to be read.
+ * Every tick, compare a thumbnail of the watched area (the board, or the whole frame until a
+ * board is found) with the last one and with the one last read. A change from what was read
+ * puts Shadow back into "searching"; once the area holds still, the frame is sent to be read.
  */
 function captureShadowFrame() {
   const video = ui.captureVideo;
@@ -528,32 +614,31 @@ function captureShadowFrame() {
   const scale = Math.min(1, SHADOW_FRAME_MAX / Math.max(videoWidth, videoHeight));
   const width = Math.round(videoWidth * scale), height = Math.round(videoHeight * scale);
   if (shadowCaptureCanvas.width !== width || shadowCaptureCanvas.height !== height) {
-    // The shared window changed size, so the board has probably moved.
     shadowCaptureCanvas.width = width;
     shadowCaptureCanvas.height = height;
+    if (shadowBox) setShadowState("searching", "The shared window changed size. Looking for the board again…");
     resetShadowTracking();
   }
-
-  const area = shadowBox
-    ? [shadowBox.x / scale, shadowBox.y / scale, shadowBox.size / scale, shadowBox.size / scale]
-    : [0, 0, videoWidth, videoHeight];
-  const comparisonContext = shadowCompareCanvas.getContext("2d", { willReadFrequently: true });
-  comparisonContext.drawImage(video, ...area, 0, 0, 96, 96);
-  const comparison = comparisonContext.getImageData(0, 0, 96, 96).data;
-  const stable = previousShadowFrame && similarFrames(previousShadowFrame, comparison);
-  previousShadowFrame = comparison;
-  if (!stable) {
-    if (shadowBox) setShadowFeedback("Waiting for the board to settle…", "waiting");
-    return;
-  }
-  const signature = frameSignature(comparison);
-  if (signature === processedShadowFrame) return;
-  // Searching a whole frame takes a while; don't do it on every small change elsewhere on screen.
-  if (!shadowBox && performance.now() - lastBoardSearch < SHADOW_SEARCH_INTERVAL_MS) return;
-  processedShadowFrame = signature;
-
+  // The canvas keeps this frame until the next tick; ticks are skipped while it is being read.
   const context = shadowCaptureCanvas.getContext("2d", { willReadFrequently: true });
   context.drawImage(video, 0, 0, width, height);
+  const thumb = shadowThumbnail(shadowBox);
+  const stable = previousShadowFrame && frameDifference(previousShadowFrame, thumb) < SHADOW_STILL;
+  previousShadowFrame = thumb;
+
+  if (shadowState !== "searching") {
+    if (!processedShadowFrame || frameDifference(processedShadowFrame, thumb) <= SHADOW_CHANGED) return;
+    setShadowState("searching", "The board changed. Waiting for it to settle…");
+  }
+  if (!stable) {
+    setShadowState("searching", shadowBox ? "Waiting for the board to settle…" : "Looking for a chessboard in the shared screen…");
+    return;
+  }
+  if (!shadowBox) {
+    // Searching a whole frame takes a while: not twice for the same picture, nor too often.
+    if (searchedShadowFrame && frameDifference(searchedShadowFrame, thumb) <= SHADOW_CHANGED) return;
+    if (performance.now() - lastBoardSearch < SHADOW_SEARCH_INTERVAL_MS) return;
+  }
   processShadowCapture(context.getImageData(0, 0, width, height));
 }
 
@@ -561,39 +646,49 @@ async function processShadowCapture(image) {
   const stream = shadowStream;
   if (!stream || mode !== "shadow") return;
   shadowProcessing = true;
-  if (!shadowBox) lastBoardSearch = performance.now();
-  if (!shadowVisionResult) {
-    setShadowFeedback(shadowBox ? "Reading the board…" : "Looking for a chessboard in the shared screen…", "waiting");
+  if (!shadowBox) {
+    lastBoardSearch = performance.now();
+    setShadowState("searching", "Looking for a chessboard in the shared screen…");
+  } else {
+    setShadowState("searching", "Checking the board…");
   }
   try {
-    const result = await vision.analyzeFrame(image, shadowBox);
+    const result = await vision.analyzeFrame(image, shadowBox, () => {
+      if (shadowStream === stream) setShadowState("detecting", "Classifying the 64 squares…");
+    });
     if (shadowStream !== stream || mode !== "shadow") return;
     if (!result.box) {
-      if (shadowBox) previousShadowFrame = null;  // from now on, watch the whole frame
       shadowBox = null;
+      processedShadowFrame = null;
+      previousShadowFrame = searchedShadowFrame = shadowThumbnail(null);
       drawShadowPreview(null);
-      setShadowFeedback("No chessboard found in the shared screen yet. Make sure the whole board is visible.", "waiting");
+      setShadowState("searching", "No chessboard found in the shared screen yet. Make sure the whole board is visible.");
       setStatus("Watching the shared screen. Looking for a chessboard…");
       return;
     }
-    if (!sameBox(shadowBox, result.box)) previousShadowFrame = null;  // from now on, watch the board
     shadowBox = result.box;
+    previousShadowFrame = processedShadowFrame = shadowThumbnail(shadowBox);
     drawShadowPreview(result.box);
     shadowVisionResult = result;
     showShadowPosition(result);
   } catch (error) {
-    if (shadowStream === stream && mode === "shadow") {
-      const message = error.message || String(error);
-      setShadowFeedback(`Could not read the board: ${message}`, "error", "—");
-      setStatus(`Shadow could not read this board: ${message}`);
-    }
+    if (shadowStream !== stream || mode !== "shadow") return;
+    previousShadowFrame = processedShadowFrame = shadowThumbnail(shadowBox);
+    const message = error.message || String(error);
+    setShadowState("error", `Could not read the board: ${message}`);
+    setStatus(`Shadow could not read this board: ${message}`);
   } finally {
     shadowProcessing = false;
   }
 }
 
-function sameBox(a, b) {
-  return Boolean(a && b) && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.size - b.size) < 1;
+/** 96 × 96 thumbnail of the analysed frame: the board's box, or the whole frame. */
+function shadowThumbnail(box) {
+  const source = shadowCaptureCanvas;
+  const [sx, sy, sw, sh] = box ? [box.x, box.y, box.size, box.size] : [0, 0, source.width, source.height];
+  const context = shadowCompareCanvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(source, sx, sy, sw, sh, 0, 0, 96, 96);
+  return context.getImageData(0, 0, 96, 96).data;
 }
 
 /** Show the board just read (or, with no board, the whole analysed frame) in the panel. */
@@ -615,17 +710,9 @@ function drawShadowPreview(box) {
   preview.hidden = false;
 }
 
-function setShadowFeedback(message, state, fen) {
-  if (ui.shadowConversionStatus.textContent !== message) {
-    ui.shadowConversionStatus.textContent = message;
-  }
-  ui.shadowConversionStatus.dataset.state = state;
-  if (fen !== undefined) ui.shadowFen.textContent = fen;
-}
-
-function similarFrames(previous, current) {
+/** Share of pixels (0..1) that differ clearly between two thumbnails. */
+function frameDifference(previous, current) {
   let changed = 0;
-  const pixels = current.length / 4;
   for (let i = 0; i < current.length; i += 4) {
     if (Math.max(
       Math.abs(previous[i] - current[i]),
@@ -633,57 +720,68 @@ function similarFrames(previous, current) {
       Math.abs(previous[i + 2] - current[i + 2])
     ) > 14) changed++;
   }
-  return changed / pixels < 0.02;
-}
-
-function frameSignature(image) {
-  let hash = 2166136261;
-  for (let i = 0; i < image.length; i += 4) {
-    hash ^= image[i] >> 4;
-    hash = Math.imul(hash, 16777619);
-    hash ^= image[i + 1] >> 4;
-    hash = Math.imul(hash, 16777619);
-    hash ^= image[i + 2] >> 4;
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
+  return changed / (current.length / 4);
 }
 
 function applyShadowOptions() {
   if (shadowVisionResult) showShadowPosition(shadowVisionResult);
 }
 
-function showShadowPosition(result) {
+/**
+ * The position for what was read, with the bottom side and side to move chosen in the panel:
+ * {fen, turn, bottom, note}, or {fen, error} when it is not a legal position.
+ */
+function shadowPosition(result) {
   const bottom = ui.shadowBottomBlack.checked ? "b" : "w";
-  const turn = ui.shadowTurnBlack.checked ? "b" : "w";
+  let turn = ui.shadowTurnBlack.checked ? "b" : "w";
   const placement = vision.placementFen(result.grid, bottom === "b");
-  const fen = `${placement} ${turn} - - 0 1`;
-  const { ok, error } = validateFen(fen);
-  if (!ok) {
-    setShadowFeedback(`Could not create a valid FEN: ${error}`, "error", fen);
-    setStatus(`Shadow could not create a valid FEN (${error}). Check the side on bottom and the side to move.`);
+  const fenFor = side => `${placement} ${side} - - 0 1`;
+  const { ok, error } = validateFen(fenFor(turn));
+  if (!ok) return { fen: fenFor(turn), error: error.replace(/^Invalid FEN: /, "") };
+  // The side not to move can't be in check (and Stockfish crashes on such a position), so a side
+  // in check is the side to move.
+  const other = turn === "w" ? "b" : "w";
+  let note = "";
+  if (sideNotToMoveInCheck(fenFor(turn))) {
+    if (sideNotToMoveInCheck(fenFor(other))) return { fen: fenFor(turn), error: "both kings are in check" };
+    turn = other;
+    note = `${turn === "w" ? "White" : "Black"} is in check, so it is ${turn === "w" ? "White" : "Black"} to move.`;
+  }
+  return { fen: fenFor(turn), turn, bottom, note };
+}
+
+function showShadowPosition(result) {
+  const position = shadowPosition(result);
+  ui.shadowFen.textContent = position.fen;
+  if (position.error) {
+    shadowNotes = "";
+    setShadowState("error", `The pieces read don't form a legal position (${position.error}). Check the side on bottom, or that the whole board is visible.`);
+    setStatus(`Shadow could not use this position: ${position.error}.`);
     return;
   }
+  const uncertain = result.confidence.flat().filter(confidence => confidence < 0.55).length;
+  shadowNotes = [position.note, uncertain ? `${uncertain} square${uncertain === 1 ? "" : "s"} had low confidence.` : ""]
+    .filter(Boolean).join(" ");
   try {
-    userColor = turn;
-    flipped = bottom === "b";
-    if (game.fen() !== fen) {
+    userColor = position.turn;
+    flipped = position.bottom === "b";
+    if (game.fen() !== position.fen) {
       gen++;
       thinking = false;
       opponent.stop();
       premoveQueue.length = 0;
       selected = null;
-      game.load(fen);
-      afterPositionChange();
+      game.load(position.fen);
+      afterPositionChange();  // starts the search: "finding"
     } else {
       redraw();
+      if (shadowAnalysis?.fen !== position.fen) requestAnalysis();
+      else if (shadowAnalysis.done) setShadowState("suggested", `${shadowAnalysis.detail}${noteText()}`);
+      else setShadowState("finding", `Stockfish is searching (depth ${ui.shadowDepth.value}, up to ${ui.shadowThinkTime.value} s).${noteText()}`);
     }
-    const uncertain = result.confidence.flat().filter(confidence => confidence < 0.55).length;
-    const detail = uncertain ? ` ${uncertain} square${uncertain === 1 ? "" : "s"} had low confidence.` : "";
-    setShadowFeedback(`Converted to FEN successfully.${detail}`, "success", fen);
-    setStatus(`Shadow position updated from the detected board.${detail}`);
+    setStatus(`Shadow position updated from the detected board.${noteText()}`);
   } catch (error) {
-    setShadowFeedback(`Could not load generated FEN: ${error.message || error}`, "error", fen);
+    setShadowState("error", `Could not load the position: ${error.message || error}`);
     setStatus(`Shadow could not load this position: ${error.message || error}`);
   }
 }
@@ -1520,6 +1618,25 @@ function restartPuzzle() {
   if (mode === "puzzle") newGame(puzzleStartFen);
 }
 
+/**
+ * validateFen, plus a rule chess.js leaves out: the side not to move must not be in check.
+ * Stockfish's worker crashes on such a position.
+ */
+function validatePosition(fen) {
+  const result = validateFen(fen);
+  if (!result.ok) return result;
+  if (sideNotToMoveInCheck(fen)) return { ok: false, error: "Invalid FEN: the side not to move is in check" };
+  return { ok: true };
+}
+
+/** Whether the side not to move in a (validateFen-valid) FEN is in check. */
+function sideNotToMoveInCheck(fen) {
+  const fields = fen.trim().split(/\s+/);
+  fields[1] = fields[1] === "w" ? "b" : "w";
+  fields[3] = "-";  // an en passant square only makes sense for the original side to move
+  return new Chess(fields.join(" ")).inCheck();
+}
+
 /** Start a game from fen with the user playing userColor. */
 function startGame(fen) {
   gen++;
@@ -1675,7 +1792,7 @@ function enginePosition() {
 }
 
 /** Run task(engine) in the engine's queue; callback(result) runs only if the position hasn't changed meanwhile. */
-function runBg(engine, task, callback) {
+function runBg(engine, task, callback, onError) {
   const started = token();
   const stale = () => started !== token();
   engine.run(e => (stale() ? undefined : task(e)))
@@ -1683,10 +1800,24 @@ function runBg(engine, task, callback) {
       if (!stale() && result !== undefined) callback(result);
     })
     .catch(err => {
+      // A crashed engine stays dead; start new ones (this makes the task above stale).
+      if (engine.error && (engine === opponent || engine === coach)) restartCrashedEngines();
       if (stale()) return;
       thinking = false;
       setStatus(`Engine error: ${err?.message || err}`);
+      onError?.(err);
     });
+}
+
+/**
+ * Stockfish's worker dies on some positions it can't handle. Restart both engines and redo the
+ * current search, at most once every 30 s so a position that keeps crashing it can't loop.
+ */
+function restartCrashedEngines() {
+  if (performance.now() - lastEngineRestart < 30000) return;
+  lastEngineRestart = performance.now();
+  switchEngine();
+  setStatus("Stockfish stopped working and was restarted.");
 }
 
 function engineMove() {
@@ -1723,6 +1854,7 @@ function requestAnalysis() {
     else evalInfo = result.winner === "w" ? [1, "1-0"] : [0, "0-1"];
     drawEvalBar();
     redraw();
+    if (mode === "shadow") shadowAnalysisFinished(request, game.fen(), `No moves to suggest: ${result.reason}.`);
     return;
   }
   const turn = game.turn();
@@ -1738,6 +1870,7 @@ function requestAnalysis() {
     depth: Number(ui.shadowDepth.value),
     movetime: Number(ui.shadowThinkTime.value) * 1000,
   } : { movetime: EVAL_TIME_MS };
+  if (mode === "shadow") shadowAnalysisStarted(request, fen);
   runBg(coach, async e => {
     const linesByDepth = new Map();
     e.configure({ ...FULL_STRENGTH, MultiPV: needSuggestions ? MAX_SUGGESTED_MOVES : 1 });
@@ -1822,6 +1955,13 @@ function requestAnalysis() {
     suggestedMoves = mode === "shadow" || (ui.showSuggestedMoves.checked && game.turn() === userColor)
       ? arrows : [];
     redraw();
+    if (mode === "shadow") {
+      shadowAnalysisFinished(request, fen, arrows.length
+        ? `${arrows.length} move${arrows.length === 1 ? "" : "s"} suggested.`
+        : "Stockfish found no move to suggest.");
+    }
+  }, error => {
+    if (mode === "shadow") shadowAnalysisFailed(request, error);
   });
 }
 
@@ -1895,7 +2035,7 @@ if (initialGoal !== null) {
   }
 }
 if (initialFen) {
-  const { ok, error } = validateFen(initialFen);
+  const { ok, error } = validatePosition(initialFen);
   if (ok) {
     fenColor = initialFen.split(/\s+/)[1] === "b" ? "black" : "white";
     playStartFen = initialFen;

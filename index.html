@@ -111,6 +111,18 @@
           <legend>Shadow</legend>
           <button type="button" class="primary" id="watchWindow">Watch window</button>
           <button type="button" id="stopWatching" hidden>Stop watching</button>
+          <div class="shadow-progress" id="shadowProgress" data-state="idle">
+            <ol class="shadow-steps" id="shadowSteps" aria-hidden="true">
+              <li title="Searching for board"></li>
+              <li title="Detecting pieces"></li>
+              <li title="Finding moves"></li>
+              <li title="Moves suggested"></li>
+            </ol>
+            <p class="shadow-state" id="shadowStateLabel" role="status">Not watching</p>
+            <p class="shadow-conversion-status" id="shadowConversionStatus" aria-live="polite">
+              Choose Watch window and share the window with the board.
+            </p>
+          </div>
           <div class="shadow-selector-row">
             <span>On bottom:</span>
             <div class="shadow-radio-group" role="radiogroup" aria-label="Side on bottom">
@@ -154,9 +166,6 @@
           <span class="shadow-field-label">Current capture</span>
           <canvas class="shadow-capture-preview" id="shadowCapturePreview" width="1" height="1" hidden
             aria-label="The board found in the shared screen"></canvas>
-          <p class="shadow-conversion-status" id="shadowConversionStatus" data-state="waiting" role="status">
-            Not watching yet.
-          </p>
           <span class="shadow-field-label">FEN</span>
           <pre class="shadow-fen" id="shadowFen">—</pre>
           <p class="shadow-help">

@@ -1,8 +1,9 @@
 // Shadow-mode vision, off the main thread.
 //
 // Message in:  {id, image: ImageData-like {data, width, height}, box: {x, y, size} | null}
-// Message out: {id, box, grid, confidence} when a board was read, {id, box: null} when no board
-//              was found, or {id, error}.
+// Messages out: {id, progress: "reading", box} once the board is located and its squares are
+//               being classified; then {id, box, grid, confidence} when a board was read,
+//               {id, box: null} when no board was found, or {id, error}.
 //
 // With a box from an earlier frame, the board is first checked to still be there (its squares
 // still alternate between two colours); if not, or with no box, the whole frame is searched.
@@ -28,6 +29,7 @@ self.onmessage = async ({ data: { id, image, box } }) => {
       self.postMessage({ id, box: null });
       return;
     }
+    self.postMessage({ id, progress: "reading", box: found });
     const { grid, confidence } = readBoard(await modelPromise, image, found, cache);
     self.postMessage({ id, box: found, grid, confidence });
   } catch (error) {
