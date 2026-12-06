@@ -1198,7 +1198,7 @@ function redraw() {
 
   const [light, dark] = colors();
   const flip_ = boardFlipped();
-  ctx.font = `bold ${Math.max(9, sq / 6.5)}px system-ui, "DejaVu Sans", sans-serif`;
+  ctx.font = `600 ${Math.max(9, sq / 4.8)}px "Segoe UI Semibold", "Segoe UI", system-ui, "DejaVu Sans", sans-serif`;
   for (let i = 0; i < 8; i++) {
     const fileChar = "abcdefgh"[flip_ ? 7 - i : i];
     const rankChar = String(flip_ ? i + 1 : 8 - i);
@@ -1206,11 +1206,11 @@ function redraw() {
     ctx.fillStyle = i % 2 ? dark : light;
     ctx.textAlign = "right";
     ctx.textBaseline = "bottom";
-    ctx.fillText(fileChar, (i + 1) * sq - sq * 0.05, 8 * sq - sq * 0.02);
+    ctx.fillText(fileChar, (i + 1) * sq - sq * 0.075, 8 * sq - sq * 0.04);
     ctx.fillStyle = i % 2 ? light : dark;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText(rankChar, sq * 0.05, i * sq + sq * 0.04);
+    ctx.fillText(rankChar, sq * 0.06, i * sq + sq * 0.075);
   }
 
   for (const move of view.targets) {
