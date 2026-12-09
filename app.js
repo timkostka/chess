@@ -26,6 +26,7 @@ const SUGGESTED_MOVE_CUTOFF = 100;
 const MAX_SUGGESTED_MOVES = 5;
 const STRAIGHT_KNIGHT_ARROW = true;
 const EVAL_TIME_MS = 100;
+const EXPLORER_LINES = 5;  // engine moves listed in Explorer mode
 
 // Piece images live in pieces/<set>/{w,b}{K,Q,R,B,N,P}.png (sets from lichess.org, see pieces/README.md).
 const PIECE_SETS = ["alpha", "cardinal", "cburnett", "fresca", "maestro", "merida", "neo", "staunty"];
@@ -238,6 +239,10 @@ let puzzleStartFen = START_FEN;
 let playStartFen = START_FEN;
 let puzzleProgress = [];
 let puzzleFinished = false;
+let explorerLines = [];   // Explorer: Stockfish's top moves in the current position (see showExplorerLines)
+let explorerHover = null; // index into explorerLines of the move pointed at, or null
+let explorerDepth = 0;
+let explorerSearching = false;
 let shadowStream = null;
 let shadowCaptureTimer = null;
 let shadowBox = null;              // the board in the frame, {x, y, size} in frame pixels
@@ -312,6 +317,13 @@ const ui = {
   tabPlay: $("tabPlay"),
   tabPuzzle: $("tabPuzzle"),
   tabShadow: $("tabShadow"),
+  tabExplore: $("tabExplore"),
+  explorerCard: $("explorerCard"),
+  explorerLines: $("explorerLines"),
+  explorerInfo: $("explorerInfo"),
+  explorerTime: $("explorerTime"),
+  playAsRow: $("playAsRow"),
+  strengthCard: $("strengthCard"),
   puzzleOptions: $("puzzleOptions"),
   puzzleGoal: $("puzzleGoal"),
   puzzleProgressCard: $("puzzleProgressCard"),
@@ -326,6 +338,8 @@ const ui = {
   shadowSteps: $("shadowSteps"),
   shadowStateLabel: $("shadowStateLabel"),
   shadowFen: $("shadowFen"),
+  shadowSaveFens: $("shadowSaveFens"),
+  shadowSaveStatus: $("shadowSaveStatus"),
   shadowBottomWhite: $("shadowBottomWhite"),
   shadowBottomBlack: $("shadowBottomBlack"),
   shadowTurnWhite: $("shadowTurnWhite"),
@@ -387,8 +401,21 @@ function buildUi() {
   ui.tabPlay.onclick = () => selectMode("play");
   ui.tabPuzzle.onclick = () => selectMode("puzzle");
   ui.tabShadow.onclick = () => selectMode("shadow");
+  ui.tabExplore.onclick = () => selectMode("explore");
+  ui.explorerTime.onchange = () => {
+    if (mode === "explore") requestAnalysis();
+  };
+  ui.explorerLines.addEventListener("mouseover", e => setExplorerHover(explorerLineIndex(e.target)));
+  ui.explorerLines.addEventListener("mouseleave", () => setExplorerHover(null));
+  ui.explorerLines.addEventListener("focusin", e => setExplorerHover(explorerLineIndex(e.target)));
+  ui.explorerLines.addEventListener("focusout", () => setExplorerHover(null));
+  ui.explorerLines.addEventListener("click", e => {
+    const index = explorerLineIndex(e.target);
+    if (index !== null) playExplorerLine(index);
+  });
   ui.watchWindow.onclick = chooseWatchWindow;
   ui.stopWatching.onclick = stopWatching;
+  ui.shadowSaveFens.onchange = onShadowSaveFens;
   for (const input of [ui.shadowBottomWhite, ui.shadowBottomBlack, ui.shadowTurnWhite, ui.shadowTurnBlack]) {
     input.onchange = applyShadowOptions;
   }
@@ -434,11 +461,16 @@ function buildUi() {
 function updateModeUi() {
   const isPuzzle = mode === "puzzle";
   const isShadow = mode === "shadow";
-  ui.tabPlay.setAttribute("aria-selected", String(!isPuzzle && !isShadow));
+  const isExplore = mode === "explore";
+  ui.tabPlay.setAttribute("aria-selected", String(mode === "play"));
   ui.tabPuzzle.setAttribute("aria-selected", String(isPuzzle));
+  ui.tabExplore.setAttribute("aria-selected", String(isExplore));
   ui.tabShadow.setAttribute("aria-selected", String(isShadow));
-  ui.modePanel.setAttribute("aria-labelledby", isPuzzle ? "tabPuzzle" : isShadow ? "tabShadow" : "tabPlay");
+  ui.modePanel.setAttribute("aria-labelledby", { puzzle: "tabPuzzle", shadow: "tabShadow", explore: "tabExplore" }[mode] || "tabPlay");
   ui.playOptions.hidden = isShadow;
+  ui.explorerCard.hidden = !isExplore;
+  ui.playAsRow.hidden = isExplore;
+  ui.strengthCard.hidden = isExplore;
   ui.shadowOptions.hidden = !isShadow;
   ui.puzzleOptions.hidden = !isPuzzle;
   ui.puzzleProgressCard.hidden = !isPuzzle;
@@ -451,6 +483,11 @@ function selectMode(nextMode) {
   if (mode === nextMode) return;
   const leavingShadow = mode === "shadow" && nextMode !== "shadow";
   if (leavingShadow) stopWatching();
+  if (mode === "explore") {
+    coach?.stop();  // don't make the next mode wait for a long Explorer search
+    explorerLines = [];
+    explorerHover = null;
+  }
   mode = nextMode;
   updateModeUi();
   newGame(mode === "puzzle" ? puzzleStartFen : mode === "shadow" ? START_FEN : playStartFen);
@@ -494,6 +531,7 @@ let shadowAnalysis = null;  // the latest Shadow search: {request, fen, done, de
 function setShadowState(next, detail = "") {
   if (!SHADOW_STATES[shadowState].next.includes(next)) return false;
   if (next === "error" && shadowState !== "error") shadowErrorStep = Math.max(0, SHADOW_STATES[shadowState].step);
+  trackSuggestedPosition(next);
   shadowState = next;
   renderShadowState(detail);
   return true;
@@ -786,6 +824,108 @@ function showShadowPosition(result) {
   }
 }
 
+// Saving captured FENs: a position read in Shadow mode is appended as a line to a text file the
+// user picks once it has stayed in "Moves suggested" for FEN_SAVE_DELAY_MS without interruption
+// (any change on the board leaves that state). Uses the File System Access API, so only Chromium
+// browsers (Edge, Chrome). The file is chosen the first time the box is ticked and reused until
+// the page reloads.
+
+const FEN_SAVE_DELAY_MS = 5000;
+let fenSaveFile = null;  // FileSystemFileHandle
+let lastSavedFen = null;
+let fenSaveQueue = Promise.resolve();  // appends run one at a time
+let suggestedFen = null;    // the position shown while in "suggested", else null
+let suggestedSince = 0;     // when that stretch in "suggested" began (performance.now())
+let fenSaveTimer = null;
+
+/** Called on every Shadow state change, before it happens: time how long one position stays suggested. */
+function trackSuggestedPosition(next) {
+  const fen = next === "suggested" ? game.fen() : null;
+  if (fen && shadowState === "suggested" && fen === suggestedFen) return;  // still the same stretch
+  clearTimeout(fenSaveTimer);
+  fenSaveTimer = null;
+  suggestedFen = fen;
+  if (!fen) return;
+  suggestedSince = performance.now();
+  scheduleFenSave();
+}
+
+/** Save the suggested position once it has been suggested for FEN_SAVE_DELAY_MS. */
+function scheduleFenSave() {
+  clearTimeout(fenSaveTimer);
+  const wait = Math.max(0, suggestedSince + FEN_SAVE_DELAY_MS - performance.now());
+  fenSaveTimer = setTimeout(() => {
+    fenSaveTimer = null;
+    if (mode === "shadow" && shadowState === "suggested" && game.fen() === suggestedFen) saveCapturedFen(suggestedFen);
+  }, wait);
+}
+
+async function onShadowSaveFens() {
+  if (!ui.shadowSaveFens.checked) {
+    showFenSaveStatus(fenSaveFile ? `Not saving. Tick again to keep adding to ${fenSaveFile.name}.` : "");
+    return;
+  }
+  if (!window.showSaveFilePicker) {
+    ui.shadowSaveFens.checked = false;
+    alert("Saving captured FENs to a file only works in Microsoft Edge or Google Chrome, "
+      + "opened over HTTPS or localhost. This browser can't write to local files.");
+    return;
+  }
+  if (!fenSaveFile) {
+    try {
+      fenSaveFile = await chooseFenSaveFile();
+    } catch (error) {
+      if (error.name !== "AbortError") showFenSaveStatus(`Could not open the file: ${error.message || error}`, true);
+    }
+    if (!fenSaveFile) {
+      ui.shadowSaveFens.checked = false;
+      return;
+    }
+  }
+  lastSavedFen = null;  // save the current position again on re-enabling
+  showFenSaveStatus(`Saving each position to ${fenSaveFile.name} once it has been suggested for ${FEN_SAVE_DELAY_MS / 1000} s.`);
+  if (shadowState === "suggested" && suggestedFen) scheduleFenSave();
+}
+
+/**
+ * Ask where to save, suggesting captured_fen.txt; returns the file's handle, or null if the user
+ * cancels. An existing file chosen here is replaced (the browser empties it).
+ */
+async function chooseFenSaveFile() {
+  return window.showSaveFilePicker({
+    id: "captured-fens",
+    suggestedName: "captured_fen.txt",
+    types: [{ description: "Text file", accept: { "text/plain": [".txt"] } }],
+  });
+}
+
+/** Append a FEN to the chosen file, unless saving is off or it repeats the last line saved. */
+function saveCapturedFen(fen) {
+  if (!ui.shadowSaveFens.checked || !fenSaveFile || fen === lastSavedFen) return;
+  lastSavedFen = fen;
+  const file = fenSaveFile;
+  fenSaveQueue = fenSaveQueue.then(async () => {
+    try {
+      const writable = await file.createWritable({ keepExistingData: true });
+      await writable.seek((await file.getFile()).size);
+      await writable.write(`${fen}
+`);
+      await writable.close();
+    } catch (error) {
+      if (fenSaveFile !== file) return;
+      ui.shadowSaveFens.checked = false;
+      fenSaveFile = null;
+      showFenSaveStatus(`Stopped saving: could not write to ${file.name} (${error.message || error}).`, true);
+    }
+  });
+}
+
+function showFenSaveStatus(text, isError = false) {
+  ui.shadowSaveStatus.textContent = text;
+  ui.shadowSaveStatus.classList.toggle("error", isError);
+  ui.shadowSaveStatus.hidden = !text;
+}
+
 function renderPuzzleProgress() {
   const wins = puzzleProgress.filter(Boolean).length;
   const marks = puzzleProgress.map(won => {
@@ -869,6 +1009,11 @@ function onKey(e) {
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === " " && mode === "explore") {
+    e.preventDefault();  // also keeps Space from pressing a focused button or scrolling
+    if (!e.repeat) playExplorerLine(0);
+    return;
+  }
   const action = { n: newGame, z: undo, u: undo, f: flip }[key];
   if (action) {
     e.preventDefault();
@@ -931,7 +1076,7 @@ function onShowEval() {
 
 const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime",
   "alwaysPromoteToQueen", "endPuzzlesEarly", "showEval", "showMoves",
-  "showSuggestedMoves", "pieceSet", "theme", "shadowDepth", "shadowThinkTime"];
+  "showSuggestedMoves", "pieceSet", "theme", "shadowDepth", "shadowThinkTime", "explorerTime"];
 
 function loadSettings() {
   let saved;
@@ -1162,6 +1307,7 @@ function playView() {
     ] : [],
     targets: selected && ui.showMoves.checked ? game.moves({ square: selected, verbose: true }) : [],
     suggestedMoves,
+    explorerArrow: mode === "explore" && explorerHover !== null ? explorerLines[explorerHover]?.move ?? null : null,
     markedArrows,
     animation: computerMoveAnimation,
     drag: drag && selected ? { from: selected, piece: drag.piece, x: drag.x, y: drag.y } : null,
@@ -1247,6 +1393,9 @@ function redraw() {
 
   for (const move of view.suggestedMoves) {
     drawArrow(move.from, move.to, move.color, SUGGESTED_ARROW_SHAPE);
+  }
+  if (view.explorerArrow) {
+    drawArrow(view.explorerArrow.from, view.explorerArrow.to, suggestedArrowColor(0), SUGGESTED_ARROW_SHAPE);
   }
   for (const arrow of view.markedArrows) {
     drawArrow(arrow.from, arrow.to, RIGHT_DRAG_ARROW, RIGHT_DRAG_ARROW_SHAPE);
@@ -1560,7 +1709,9 @@ async function tryMove(from, to, held = null) {
   rightDrag = null;
   computerMoveAnimation = null;
   const move = game.move({ from, to, promotion });
-  if (held?.drag) {
+  if (mode === "explore") {
+    // the other side moves next, so nothing stays picked up
+  } else if (held?.drag) {
     selected = held.selected;
     drag = held.drag;
     dragStartedSelected = held.dragStartedSelected;
@@ -1645,11 +1796,16 @@ function startGame(fen) {
   premoveQueue.length = 0;
   promoCancel?.();
   if (ui.gameOver.open) ui.gameOver.close();
+  const wasFlipped = flipped;
   flipped = userColor === "b";
   game.load(fen);
   if (mode === "shadow") {
     userColor = game.turn();
     flipped = false;
+  }
+  if (mode === "explore") {
+    userColor = game.turn();  // the user moves for both sides
+    flipped = wasFlipped;
   }
   selected = null;
   drag = null;
@@ -1665,6 +1821,7 @@ function startGame(fen) {
 }
 
 function afterPositionChange() {
+  if (mode === "explore") userColor = game.turn();
   redraw();
   updateMaterialDisplay();
   updateMoveList();
@@ -1677,6 +1834,13 @@ function afterPositionChange() {
   if (puzzleFinished) return;
   if (mode === "shadow") {
     setStatus(`Shadow position — ${game.turn() === "w" ? "White" : "Black"} to move.`);
+    return;
+  }
+  if (mode === "explore") {
+    const side = game.turn() === "w" ? "White" : "Black";
+    if (!result) setStatus(`${side} to move${game.inCheck() ? " — in check" : ""}.`);
+    else if (result.winner === null) setStatus(`Game over — draw by ${result.reason}.`);
+    else setStatus(`Game over — ${result.winner === "w" ? "White" : "Black"} wins by ${result.reason}.`);
     return;
   }
   if (mode === "puzzle" && result) {
@@ -1706,7 +1870,7 @@ function undo() {
   thinking = false;
   opponent.stop();
   game.undo();
-  while (game.history().length && game.turn() !== userColor) game.undo();
+  if (mode !== "explore") while (game.history().length && game.turn() !== userColor) game.undo();
   selected = null;
   setStatus("Move taken back.");
   afterPositionChange();
@@ -1845,6 +2009,10 @@ function onEngineMove(uci) {
 }
 
 function requestAnalysis() {
+  if (mode === "explore") {
+    requestExplorerAnalysis();
+    return;
+  }
   const request = ++analysisRequest;
   if (mode === "shadow") coach?.stop();
   suggestedMoves = [];
@@ -1965,6 +2133,201 @@ function requestAnalysis() {
   });
 }
 
+// ----------------------------------------------------------- explorer
+//
+// Explorer mode: the user moves for both sides while Stockfish keeps a list of its top moves for
+// the side to move, refreshed as each search depth completes. Pointing at a move draws it on the
+// board; clicking it (or Space, for the top one) plays it.
+
+function requestExplorerAnalysis() {
+  const request = ++analysisRequest;
+  coach?.stop();  // drop the search for the previous position
+  suggestedMoves = [];
+  explorerLines = [];
+  explorerHover = null;
+  explorerDepth = 0;
+  explorerSearching = false;
+  const result = outcome();
+  if (result) {
+    evalInfo = result.winner === null ? [0.5, "½"] : result.winner === "w" ? [1, "1-0"] : [0, "0-1"];
+    drawEvalBar();
+    redraw();
+    renderExplorerLines(`No moves: ${result.reason}.`);
+    return;
+  }
+  explorerSearching = true;
+  renderExplorerLines("Stockfish is thinking…");
+  redraw();
+
+  const fen = game.fen();
+  const turn = game.turn();
+  const position = enginePosition();
+  const legalMoves = game.moves({ verbose: true });
+  const expected = Math.min(EXPLORER_LINES, legalMoves.length);
+  const movetime = Number(ui.explorerTime.value) * 1000;
+  const current = () => mode === "explore" && request === analysisRequest && game.fen() === fen;
+  runBg(coach, async e => {
+    const linesByDepth = new Map();
+    e.configure({ ...FULL_STRENGTH, MultiPV: expected });
+    try {
+      await e.analyse(position, { movetime }, info => {
+        if (!linesByDepth.has(info.depth)) linesByDepth.set(info.depth, new Map());
+        const lines = linesByDepth.get(info.depth);
+        lines.set(info.multipv, info);
+        // Stockfish reports a depth's lines together, best first; show them once all are in.
+        if (lines.size === expected && info.depth > explorerDepth && current()) {
+          showExplorerLines(info.depth, [...lines.values()], legalMoves, fen, turn);
+        }
+      });
+    } finally {
+      e.configure({ MultiPV: 1 });
+    }
+    return true;
+  }, () => {
+    if (!current()) return;
+    explorerSearching = false;
+    renderExplorerLines();
+  }, () => {
+    if (!current()) return;
+    explorerSearching = false;
+    renderExplorerLines(explorerLines.length ? undefined : "Stockfish could not analyse this position.");
+  });
+}
+
+/** Keep one depth's lines: each move with its score and how much worse it is than the best. */
+function showExplorerLines(depth, infos, legalMoves, fen, turn) {
+  infos.sort((a, b) => a.multipv - b.multipv);
+  const best = infos[0].score;
+  explorerLines = infos.map(info => {
+    const move = legalMoves.find(candidate => candidate.lan === info.pv[0]);
+    if (!move) return null;
+    return {
+      move,
+      score: info.score,  // for the side to move
+      whiteScore: whitePov(info.score, turn),
+      gap: Math.max(0, scoreInCentipawns(best) - scoreInCentipawns(info.score)),
+      change: scoreChange(best, info.score),
+      pv: pvSan(fen, info.pv),
+    };
+  }).filter(Boolean);
+  explorerDepth = depth;
+  evalInfo = scoreToBar(whitePov(best, turn));
+  if (ui.showEval.checked) drawEvalBar();
+  renderExplorerLines();
+  if (explorerHover !== null) redraw();
+}
+
+/** The moves of a UCI line in SAN, as far as they go (at most `max`). */
+function pvSan(fen, pv, max = 10) {
+  const board = new Chess(fen);
+  const sans = [];
+  for (const uci of pv.slice(0, max)) {
+    try {
+      sans.push(board.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }).san);
+    } catch {
+      break;
+    }
+  }
+  return sans;
+}
+
+/** A score from White's side: "+0.35", "−1.20", "+M3" (White mates in 3) or "−M2". */
+function formatScore(score) {
+  const sign = score.value > 0 || (score.value === 0 && score.type === "cp") ? "+" : "−";
+  if (score.type === "mate") return `${sign}M${Math.abs(score.value)}`;
+  return `${sign}${Math.abs(score.value / 100).toFixed(2)}`;
+}
+
+/** How the evaluation changes, for the side to move, when it plays this move instead of the best. */
+function scoreChange(best, score) {
+  if (best.type === score.type && best.value === score.value) return { text: "0.00", worse: false };
+  if (best.type === "cp" && score.type === "cp") {
+    return { text: `−${((best.value - score.value) / 100).toFixed(2)}`, worse: true };
+  }
+  if (best.type === "mate" && best.value > 0) {
+    return { text: score.type === "mate" && score.value > 0 ? "slower" : "no mate", worse: true };
+  }
+  return { text: score.type === "mate" && score.value < 0 ? "mated" : "—", worse: true };
+}
+
+/**
+ * Show explorerLines in the panel. Rows are updated in place while their number stays the same,
+ * so a click or keyboard focus isn't lost when a deeper search refreshes the list.
+ */
+function renderExplorerLines(message) {
+  const list = ui.explorerLines;
+  const rows = () => list.querySelectorAll(".explorer-line");
+  if (rows().length !== explorerLines.length) {
+    const head = document.createElement("li");
+    head.className = "explorer-head";
+    head.setAttribute("aria-hidden", "true");
+    head.append(...["Move", "Eval", "Change", "Line"].map((text, i) => {
+      const span = document.createElement("span");
+      span.textContent = text;
+      if (i === 1 || i === 2) span.style.textAlign = "right";
+      return span;
+    }));
+    const items = explorerLines.map((_, index) => {
+      const li = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "explorer-line";
+      button.dataset.index = index;
+      for (const className of ["explorer-move", "explorer-score", "explorer-change", "explorer-pv"]) {
+        const span = document.createElement("span");
+        span.className = className;
+        button.append(span);
+      }
+      li.append(button);
+      return li;
+    });
+    list.replaceChildren(...(items.length ? [head, ...items] : []));
+  }
+  rows().forEach((button, index) => {
+    const line = explorerLines[index];
+    const [san, score, change, pv] = button.children;
+    san.textContent = line.move.san;
+    score.textContent = formatScore(line.whiteScore);
+    change.textContent = line.change.text;
+    change.classList.toggle("worse", line.change.worse);
+    pv.textContent = line.pv.slice(1).join(" ");
+    button.classList.toggle("hover", index === explorerHover);
+    button.title = `${line.pv.join(" ")}${index === 0 ? "  (Space)" : ""}`;
+    button.setAttribute("aria-label", `${line.move.san}, evaluation ${score.textContent}, change ${line.change.text}`);
+  });
+  ui.explorerInfo.textContent = message ?? (explorerLines.length
+    ? `Depth ${explorerDepth}${explorerSearching ? " · still searching…" : ""}`
+    : explorerSearching ? "Stockfish is thinking…" : "");
+}
+
+function explorerLineIndex(target) {
+  const button = target?.closest?.(".explorer-line");
+  return button ? Number(button.dataset.index) : null;
+}
+
+function setExplorerHover(index) {
+  if (index === explorerHover) return;
+  explorerHover = index;
+  for (const button of ui.explorerLines.querySelectorAll(".explorer-line")) {
+    button.classList.toggle("hover", Number(button.dataset.index) === index);
+  }
+  redraw();
+}
+
+/** Play the engine move at `index` in the list (0 = Stockfish's best). */
+function playExplorerLine(index) {
+  const line = explorerLines[index];
+  if (mode !== "explore" || !line || !userCanMove()) return;
+  selected = null;
+  drag = null;
+  markedSquares.clear();
+  markedArrows.length = 0;
+  const move = game.move({ from: line.move.from, to: line.move.to, promotion: line.move.promotion });
+  animateComputerMove(move);
+  playMoveSound(move);
+  afterPositionChange();
+}
+
 // ------------------------------------------------------------- tabs
 
 // ---------------------------------------------------------------- export
@@ -1974,11 +2337,12 @@ function buildPgn() {
   const you = "You", engine = opponentLabel();
   const d = new Date();
   const pad = n => String(n).padStart(2, "0");
-  pgn.setHeader("Event", "Training game");
+  const exploring = mode === "explore";
+  pgn.setHeader("Event", exploring ? "Analysis" : "Training game");
   pgn.setHeader("Site", "Chess Trainer");
   pgn.setHeader("Date", `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`);
-  pgn.setHeader("White", userColor === "w" ? you : engine);
-  pgn.setHeader("Black", userColor === "w" ? engine : you);
+  pgn.setHeader("White", exploring ? "?" : userColor === "w" ? you : engine);
+  pgn.setHeader("Black", exploring ? "?" : userColor === "w" ? engine : you);
   pgn.setHeader("Result", resultString());
   for (const san of game.history()) pgn.move(san);
   return pgn.pgn();

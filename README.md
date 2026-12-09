@@ -3,7 +3,7 @@
 Play and train against Stockfish in your browser: **[https://timkostka.github.io/chess/]**
 
 A static web app (no server, no build step). Stockfish 19 runs locally in your browser as
-WebAssembly, so it works offline once loaded and nothing is sent anywhere.a
+WebAssembly, so it works offline once loaded and nothing is sent anywhere.
 
 ## Features
 
@@ -18,10 +18,16 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.a
 - Load a position from a URL-encoded FEN using `?fen=...` (defaults to the starting position)
 - Puzzle mode with win or draw goals, progress tracking, and restartable FEN positions; add
   `?goal=win` or `?goal=draw` to open a puzzle directly
+- Explorer mode: move for both sides while Stockfish lists its top five moves with their
+  evaluation and how much each loses against the best; point at one to see it on the board, click
+  it to play it, or press Space to play the top move
 - Shadow mode watches a shared window or screen, finds the chessboard in it automatically, reads
   the position locally once the board is still, and shows Stockfish suggestions. White on bottom
   and White to move are the defaults; choose another orientation or turn, and adjust Shadow engine
   depth and time limits if needed. Screen sharing requires browser permission and HTTPS or localhost.
+  Tick "Save captured FENs to a file" and choose a file to add each position to it as a line once
+  its moves have been suggested and the board has stayed unchanged for 5 seconds; choosing an
+  existing file replaces it (Edge and Chrome only).
 - Appearance: 8 piece sets (default "neo", see [pieces/README.md](pieces/README.md)) plus Unicode,
   and 4 board colours (default chess.com-style green)
 - Settings are remembered in the browser

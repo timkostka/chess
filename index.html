@@ -37,6 +37,7 @@
       <nav class="tabs" role="tablist">
         <button role="tab" id="tabPlay" aria-selected="true" aria-controls="modePanel">Play</button>
         <button role="tab" id="tabPuzzle" aria-selected="false" aria-controls="modePanel">Puzzle</button>
+        <button role="tab" id="tabExplore" aria-selected="false" aria-controls="modePanel">Explorer</button>
         <button role="tab" id="tabShadow" aria-selected="false" aria-controls="modePanel">Shadow</button>
       </nav>
 
@@ -55,9 +56,24 @@
             <p class="puzzle-progress-count" id="puzzleProgressCount">0 / 5 solved</p>
           </fieldset>
 
+          <fieldset class="card explorer-card" id="explorerCard" hidden>
+            <legend>Engine moves</legend>
+            <ol class="explorer-lines" id="explorerLines" aria-label="Stockfish's top moves"></ol>
+            <p class="explorer-info" id="explorerInfo" aria-live="polite"></p>
+            <div class="row">
+              <label for="explorerTime">Thinking time (s):</label>
+              <select id="explorerTime">
+                <option>1</option><option selected>3</option><option>5</option>
+                <option>10</option><option>30</option>
+              </select>
+            </div>
+            <p class="keys">Point at a move to see it on the board; click it to play it, or press
+              <kbd>Space</kbd> for the top move. Move pieces for both sides on the board.</p>
+          </fieldset>
+
           <fieldset class="card">
             <legend>Game</legend>
-            <div class="row">
+            <div class="row" id="playAsRow">
               <span>Play as:</span>
               <label><input type="radio" name="playAs" value="white" checked> White</label>
               <label><input type="radio" name="playAs" value="black"> Black</label>
@@ -73,7 +89,7 @@
             </div>
           </fieldset>
 
-          <fieldset class="card">
+          <fieldset class="card" id="strengthCard">
             <legend>Stockfish strength</legend>
             <label class="slider">
               <span>Skill level (0 = weakest, 20 = full): <output id="oppLevelOut">5</output></span>
@@ -168,6 +184,8 @@
             aria-label="The board found in the shared screen"></canvas>
           <span class="shadow-field-label">FEN</span>
           <pre class="shadow-fen" id="shadowFen">—</pre>
+          <label class="check"><input type="checkbox" id="shadowSaveFens"> Save captured FENs to a file</label>
+          <p class="shadow-save-status" id="shadowSaveStatus" hidden></p>
           <p class="shadow-help">
             Share a window or screen that shows a chessboard; the board is found automatically.
             Recognition runs on-device; set the bottom side and next turn manually if needed. Castling
@@ -193,7 +211,7 @@
 
       <fieldset class="card">
         <legend>Help</legend>
-        <p class="keys">Shortcuts: <kbd>N</kbd> new game · <kbd>Z</kbd> undo · <kbd>F</kbd> flip</p>
+        <p class="keys">Shortcuts: <kbd>N</kbd> new game · <kbd>Z</kbd> undo · <kbd>F</kbd> flip · <kbd>Space</kbd> top engine move (Explorer)</p>
       </fieldset>
     </aside>
   </main>
