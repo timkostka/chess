@@ -41,6 +41,8 @@
         <button role="tab" id="tabShadow" aria-selected="false" aria-controls="modePanel">Shadow</button>
       </nav>
 
+      <button type="button" class="settings-button" id="openSettings" aria-haspopup="dialog">⚙︎ Settings</button>
+
       <div class="mode-panel" id="modePanel" role="tabpanel" aria-labelledby="tabPlay">
         <div id="playOptions">
           <div class="row puzzle-options" id="puzzleOptions" hidden>
@@ -87,34 +89,6 @@
               <button id="copyFen">Copy FEN</button>
               <button id="copyPgn">Copy PGN</button>
             </div>
-          </fieldset>
-
-          <fieldset class="card" id="strengthCard">
-            <legend>Stockfish strength</legend>
-            <label class="slider">
-              <span>Skill level (0 = weakest, 20 = full): <output id="oppLevelOut">5</output></span>
-              <input type="range" id="oppLevel" min="0" max="20" value="5">
-            </label>
-            <div class="row">
-              <label><input type="checkbox" id="oppLimit"> Limit to Elo</label>
-              <input type="number" id="oppElo" min="1320" max="3190" step="50" value="1500" disabled>
-            </div>
-            <div class="row">
-              <label for="thinkTime">Think time (s):</label>
-              <select id="thinkTime">
-                <option>0.1</option><option>0.3</option><option selected>0.5</option>
-                <option>1</option><option>2</option><option>5</option>
-              </select>
-            </div>
-          </fieldset>
-
-          <fieldset class="card">
-            <legend>Training</legend>
-            <label class="check"><input type="checkbox" id="alwaysPromoteToQueen"> Always promote to queen</label>
-            <label class="check"><input type="checkbox" id="endPuzzlesEarly"> End puzzles early</label>
-            <label class="check"><input type="checkbox" id="showEval" checked> Show evaluation bar</label>
-            <label class="check"><input type="checkbox" id="showMoves" checked> Show legal moves</label>
-            <label class="check"><input type="checkbox" id="showSuggestedMoves"> Show suggested moves</label>
           </fieldset>
 
           <details class="card moves-card">
@@ -194,27 +168,66 @@
         </fieldset>
       </div>
 
-      <details class="card">
-        <summary>Engine &amp; appearance</summary>
-        <div class="grid2">
-          <label for="engine">Engine:</label>
-          <select id="engine">
-            <option value="lite" selected>Lite (1.8 MB)</option>
-            <option value="full">Full (99 MB download)</option>
-          </select>
-          <label for="pieceSet">Pieces:</label>
-          <select id="pieceSet"></select>
-          <label for="theme">Board:</label>
-          <select id="theme"></select>
-        </div>
-      </details>
-
       <fieldset class="card">
         <legend>Help</legend>
         <p class="keys">Shortcuts: <kbd>N</kbd> new game · <kbd>Z</kbd> undo · <kbd>F</kbd> flip · <kbd>Space</kbd> top engine move (Explorer)</p>
       </fieldset>
     </aside>
   </main>
+
+  <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
+    <form method="dialog" class="settings-form">
+      <h2 id="settingsTitle">Settings</h2>
+      <div class="settings-body">
+        <fieldset class="card">
+          <legend>Training</legend>
+          <label class="check"><input type="checkbox" id="alwaysPromoteToQueen"> Always promote to queen</label>
+          <label class="check"><input type="checkbox" id="endPuzzlesEarly"> End puzzles early</label>
+          <label class="check"><input type="checkbox" id="showEval" checked> Show evaluation bar</label>
+          <label class="check"><input type="checkbox" id="showMoves" checked> Show legal moves</label>
+          <label class="check"><input type="checkbox" id="showSuggestedMoves"> Show suggested moves</label>
+          <label class="check"><input type="checkbox" id="showSuggestedAnnotations"> Show suggested move annotation</label>
+        </fieldset>
+
+        <fieldset class="card" id="strengthCard">
+          <legend>Stockfish strength (Play and Puzzle)</legend>
+          <label class="slider">
+            <span>Skill level (0 = weakest, 20 = full): <output id="oppLevelOut">5</output></span>
+            <input type="range" id="oppLevel" min="0" max="20" value="5">
+          </label>
+          <div class="row">
+            <label><input type="checkbox" id="oppLimit"> Limit to Elo</label>
+            <input type="number" id="oppElo" min="1320" max="3190" step="50" value="1500" disabled>
+          </div>
+          <div class="row">
+            <label for="thinkTime">Think time (s):</label>
+            <select id="thinkTime">
+              <option>0.1</option><option>0.3</option><option selected>0.5</option>
+              <option>1</option><option>2</option><option>5</option>
+            </select>
+          </div>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Engine &amp; appearance</legend>
+          <div class="grid2">
+            <label for="engine">Engine:</label>
+            <select id="engine">
+              <option value="lite" selected>Lite (1.8 MB)</option>
+              <option value="full">Full (99 MB download)</option>
+            </select>
+            <label for="pieceSet">Pieces:</label>
+            <select id="pieceSet"></select>
+            <label for="theme">Board:</label>
+            <select id="theme"></select>
+          </div>
+        </fieldset>
+      </div>
+      <div class="settings-actions">
+        <button value="close" class="primary">Done</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="gameOver">
     <form method="dialog">

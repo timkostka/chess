@@ -22,6 +22,7 @@ const DRAG_HOVER_SQUARE = "#FFFFFFA6";
 const SUGGESTED_ARROW_SHAPE = { shaftWidth: 0.225, headWidth: 0.52, headLength: 0.36, startOffset: 0.375 };
 const SUGGESTED_ARROW_BEST = "#D0000090";
 const SUGGESTED_ARROW_CUTOFF = "#0000C010";
+const EXPLORER_HOVER_ARROW = "#FFD000D0";  // Explorer: the engine move pointed at in the list
 const SUGGESTED_MOVE_CUTOFF = 100;
 const MAX_SUGGESTED_MOVES = 5;
 const STRAIGHT_KNIGHT_ARROW = true;
@@ -311,6 +312,7 @@ const ui = {
   showEval: $("showEval"),
   showMoves: $("showMoves"),
   showSuggestedMoves: $("showSuggestedMoves"),
+  showSuggestedAnnotations: $("showSuggestedAnnotations"),
   modePanel: $("modePanel"),
   playOptions: $("playOptions"),
   shadowOptions: $("shadowOptions"),
@@ -318,12 +320,13 @@ const ui = {
   tabPuzzle: $("tabPuzzle"),
   tabShadow: $("tabShadow"),
   tabExplore: $("tabExplore"),
+  openSettings: $("openSettings"),
+  settingsDialog: $("settingsDialog"),
   explorerCard: $("explorerCard"),
   explorerLines: $("explorerLines"),
   explorerInfo: $("explorerInfo"),
   explorerTime: $("explorerTime"),
   playAsRow: $("playAsRow"),
-  strengthCard: $("strengthCard"),
   puzzleOptions: $("puzzleOptions"),
   puzzleGoal: $("puzzleGoal"),
   puzzleProgressCard: $("puzzleProgressCard"),
@@ -402,6 +405,15 @@ function buildUi() {
   ui.tabPuzzle.onclick = () => selectMode("puzzle");
   ui.tabShadow.onclick = () => selectMode("shadow");
   ui.tabExplore.onclick = () => selectMode("explore");
+  ui.openSettings.onclick = () => ui.settingsDialog.showModal();
+  ui.settingsDialog.addEventListener("click", e => {
+    // a click on the backdrop (outside the box) closes the dialog
+    const r = ui.settingsDialog.getBoundingClientRect();
+    if (e.target === ui.settingsDialog &&
+        (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) {
+      ui.settingsDialog.close();
+    }
+  });
   ui.explorerTime.onchange = () => {
     if (mode === "explore") requestAnalysis();
   };
@@ -433,7 +445,12 @@ function buildUi() {
   ui.pieceSet.onchange = loadPieceImages;
   ui.theme.onchange = redraw;
   ui.showMoves.onchange = redraw;
-  ui.showSuggestedMoves.onchange = requestAnalysis;
+  ui.showSuggestedAnnotations.onchange = redraw;
+  ui.showSuggestedMoves.onchange = () => {
+    // Explorer already has the moves; don't restart its (possibly long) search.
+    if (mode === "explore") showExplorerSuggestions();
+    else requestAnalysis();
+  };
   ui.showEval.onchange = onShowEval;
   ui.endPuzzlesEarly.onchange = () => {
     if (mode === "puzzle") requestAnalysis();
@@ -443,6 +460,7 @@ function buildUi() {
     else if (ui.gameOver.returnValue === "restart") restartPuzzle();
   });
   document.querySelector(".panel").addEventListener("change", saveSettings);
+  ui.settingsDialog.addEventListener("change", saveSettings);
 
   ui.canvas.addEventListener("pointerdown", onPress);
   ui.canvas.addEventListener("pointermove", onMotion);
@@ -470,7 +488,6 @@ function updateModeUi() {
   ui.playOptions.hidden = isShadow;
   ui.explorerCard.hidden = !isExplore;
   ui.playAsRow.hidden = isExplore;
-  ui.strengthCard.hidden = isExplore;
   ui.shadowOptions.hidden = !isShadow;
   ui.puzzleOptions.hidden = !isPuzzle;
   ui.puzzleProgressCard.hidden = !isPuzzle;
@@ -1001,7 +1018,7 @@ function onKey(e) {
     return;
   }
   const t = e.target;
-  if (t.matches?.("input[type=number], input[type=text], select, textarea") || ui.gameOver.open) return;
+  if (t.matches?.("input[type=number], input[type=text], select, textarea") || ui.gameOver.open || ui.settingsDialog.open) return;
   const key = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && key === "z") {
     e.preventDefault();
@@ -1076,7 +1093,7 @@ function onShowEval() {
 
 const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime",
   "alwaysPromoteToQueen", "endPuzzlesEarly", "showEval", "showMoves",
-  "showSuggestedMoves", "pieceSet", "theme", "shadowDepth", "shadowThinkTime", "explorerTime"];
+  "showSuggestedMoves", "showSuggestedAnnotations", "pieceSet", "theme", "shadowDepth", "shadowThinkTime", "explorerTime"];
 
 function loadSettings() {
   let saved;
@@ -1395,12 +1412,66 @@ function redraw() {
     drawArrow(move.from, move.to, move.color, SUGGESTED_ARROW_SHAPE);
   }
   if (view.explorerArrow) {
-    drawArrow(view.explorerArrow.from, view.explorerArrow.to, suggestedArrowColor(0), SUGGESTED_ARROW_SHAPE);
+    drawArrow(view.explorerArrow.from, view.explorerArrow.to, EXPLORER_HOVER_ARROW, SUGGESTED_ARROW_SHAPE);
   }
   for (const arrow of view.markedArrows) {
     drawArrow(arrow.from, arrow.to, RIGHT_DRAG_ARROW, RIGHT_DRAG_ARROW_SHAPE);
   }
+  if (ui.showSuggestedAnnotations.checked) {
+    // suggestedMoves is best first: draw the best last so it is on top where labels share a square
+    for (const move of [...view.suggestedMoves].reverse()) drawMoveAnnotation(move);
+  }
   if (view.drag) drawPiece(view.drag.piece, view.drag.x, view.drag.y);
+}
+
+/**
+ * A suggested-move arrow: {from, to, color} for drawArrow, plus what its annotation shows: the
+ * move in SAN, the side moving, and the evaluation after it (White's point of view, or null).
+ */
+function suggestionArrow(move, whiteScore, gap) {
+  return { from: move.from, to: move.to, color: suggestedArrowColor(gap), san: move.san, side: move.color, score: whiteScore };
+}
+
+/**
+ * Label a suggested move on its target square: a rounded box in the top-left corner with the move
+ * (e.g. "Nf3") and the evaluation under it. White's moves are black on white, Black's white on black.
+ */
+function drawMoveAnnotation(move) {
+  if (!move.san) return;
+  const [x, y] = cellRect(...squareCell(move.to));
+  const white = move.side === "w";
+  const background = white ? "#FFFFFF" : "#000000";
+  const foreground = white ? "#000000" : "#FFFFFF";
+  const family = '"Segoe UI", system-ui, "DejaVu Sans", sans-serif';
+  const moveSize = Math.max(9, sq * 0.17), evalSize = Math.max(8, sq * 0.13);
+  const pad = Math.max(2, sq * 0.035), gap = sq * 0.01, border = Math.max(1, sq * 0.014);
+  const evalText = move.score ? formatScore(move.score) : "";
+  ctx.save();
+  ctx.font = `700 ${moveSize}px ${family}`;
+  let width = ctx.measureText(move.san).width;
+  if (evalText) {
+    ctx.font = `600 ${evalSize}px ${family}`;
+    width = Math.max(width, ctx.measureText(evalText).width);
+  }
+  const boxX = x + sq * 0.04, boxY = y + sq * 0.04;
+  const boxW = width + pad * 2, boxH = moveSize + (evalText ? gap + evalSize : 0) + pad * 2;
+  ctx.beginPath();
+  ctx.roundRect(boxX, boxY, boxW, boxH, Math.min(boxH / 2, sq * 0.06));
+  ctx.fillStyle = background;
+  ctx.fill();
+  ctx.lineWidth = border;
+  ctx.strokeStyle = foreground;
+  ctx.stroke();
+  ctx.fillStyle = foreground;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.font = `700 ${moveSize}px ${family}`;
+  ctx.fillText(move.san, boxX + pad, boxY + pad);
+  if (evalText) {
+    ctx.font = `600 ${evalSize}px ${family}`;
+    ctx.fillText(evalText, boxX + pad, boxY + pad + moveSize + gap);
+  }
+  ctx.restore();
 }
 
 function animateComputerMove(move) {
@@ -2053,7 +2124,7 @@ function requestAnalysis() {
           const move = legalMoves.find(candidate => candidate.lan === info.pv[0]);
           if (move) {
             liveBestMove = info.pv[0];
-            suggestedMoves = [{ from: move.from, to: move.to, color: suggestedArrowColor(0) }];
+            suggestedMoves = [suggestionArrow(move, whitePov(info.score, turn), 0)];
             redraw();
           }
         }
@@ -2082,16 +2153,12 @@ function requestAnalysis() {
         const key = `${move.from}-${move.to}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        arrows.push({
-          from: move.from,
-          to: move.to,
-          color: suggestedArrowColor(gap),
-        });
+        arrows.push(suggestionArrow(move, whitePov(line.score, turn), gap));
       }
     }
     if (!arrows.length && bestMove) {
       const move = legalMoves.find(candidate => candidate.lan === bestMove);
-      if (move) arrows.push({ from: move.from, to: move.to, color: suggestedArrowColor(0) });
+      if (move) arrows.push(suggestionArrow(move, score, 0));
     }
     return { score, arrows };
   }, analysis => {
@@ -2214,7 +2281,25 @@ function showExplorerLines(depth, infos, legalMoves, fen, turn) {
   evalInfo = scoreToBar(whitePov(best, turn));
   if (ui.showEval.checked) drawEvalBar();
   renderExplorerLines();
-  if (explorerHover !== null) redraw();
+  showExplorerSuggestions();
+}
+
+/**
+ * With "Show suggested moves" ticked, draw arrows for the listed moves as Play mode does: those
+ * within SUGGESTED_MOVE_CUTOFF of the best, fading as they get worse.
+ */
+function showExplorerSuggestions() {
+  suggestedMoves = [];
+  if (ui.showSuggestedMoves.checked) {
+    const seen = new Set();
+    for (const line of explorerLines) {
+      const key = `${line.move.from}-${line.move.to}`;  // promotions share one arrow
+      if (line.gap > SUGGESTED_MOVE_CUTOFF || seen.has(key)) continue;
+      seen.add(key);
+      suggestedMoves.push(suggestionArrow(line.move, line.whiteScore, line.gap));
+    }
+  }
+  redraw();
 }
 
 /** The moves of a UCI line in SAN, as far as they go (at most `max`). */

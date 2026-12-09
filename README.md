@@ -13,7 +13,8 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
 - Engine: Stockfish 19 **Lite** (1.8 MB, default) or **Full** (99 MB download, strongest; only fetched when chosen)
 - Stockfish strength: Skill Level 0–20 or an Elo limit (1320–3190), adjustable think time
 - Undo (takes back your move and Stockfish's reply)
-- Full-strength evaluation bar and suggested-move arrows
+- Full-strength evaluation bar and suggested-move arrows, optionally labelled with each move and
+  its evaluation
 - Move list, save/copy PGN, copy FEN
 - Load a position from a URL-encoded FEN using `?fen=...` (defaults to the starting position)
 - Puzzle mode with win or draw goals, progress tracking, and restartable FEN positions; add
@@ -30,7 +31,8 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   existing file replaces it (Edge and Chrome only).
 - Appearance: 8 piece sets (default "neo", see [pieces/README.md](pieces/README.md)) plus Unicode,
   and 4 board colours (default chess.com-style green)
-- Settings are remembered in the browser
+- Settings (training options, Stockfish strength, engine and appearance) are in the Settings
+  dialog below the mode tabs, and are remembered in the browser
 
 Shortcuts: <kbd>N</kbd> new game, <kbd>Z</kbd> / <kbd>Ctrl+Z</kbd> undo, <kbd>F</kbd> flip.
 
