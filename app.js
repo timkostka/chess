@@ -4,6 +4,7 @@
 
 import { Chess, validateFen } from "./vendor/chess.js/chess.js";
 import * as vision from "./vision.js";
+import { TRAINING_GAMES } from "./training-games.js";
 
 // Board colour themes: [light, dark]
 const THEMES = {
@@ -27,7 +28,10 @@ const SUGGESTED_MOVE_CUTOFF = 100;
 const MAX_SUGGESTED_MOVES = 5;
 const STRAIGHT_KNIGHT_ARROW = true;
 const EVAL_TIME_MS = 100;
-const EXPLORER_LINES = 5;  // engine moves listed in Explorer mode
+const EXPLORER_LINES = 5;
+const TRAINING_ARROW = "#15781BD0";        // Training: the move the user is to type
+const TRAINING_REPLY_DELAY_MS = 500;       // Training: pause before the other side's move
+const TRAINING_INPUT = /^[a-hA-Z0-9x+#=-]$/;  // characters a move in SAN can contain (plus 0 for castling)  // engine moves listed in Explorer mode
 // Lichess Opening Explorer, for how often players chose each move (Explorer mode). Requests are
 // sent one at a time, at least LICHESS_MIN_INTERVAL_MS apart (start to start).
 let LICHESS_MIN_INTERVAL_MS = 250;
@@ -265,6 +269,15 @@ let lichessBusy = false;         // a request is in flight
 let lichessLastRequest = -Infinity;
 let lichessPausedUntil = 0;
 let lichessTimer = null;
+let training = null;        // the loaded game: {title, white, black, startFen, moves, winner, ending}
+let trainIndex = 0;         // the next ply of training.moves to play
+let trainInput = "";        // what the user has typed for the current move
+let trainError = "";
+let trainMoveStart = 0;     // when the user's current move began (performance.now())
+let trainMisses = 0;        // wrong entries for the current move
+let trainTimes = [];        // the user's moves: {ply, san, ms, misses}
+let trainFinished = false;
+let lastTrainingPgn = null;
 let shadowStream = null;
 let shadowCaptureTimer = null;
 let shadowBox = null;              // the board in the frame, {x, y, size} in frame pixels
@@ -341,6 +354,19 @@ const ui = {
   tabPuzzle: $("tabPuzzle"),
   tabShadow: $("tabShadow"),
   tabExplore: $("tabExplore"),
+  tabTrain: $("tabTrain"),
+  trainCard: $("trainCard"),
+  trainTitle: $("trainTitle"),
+  trainInput: $("trainInput"),
+  trainError: $("trainError"),
+  trainProgress: $("trainProgress"),
+  trainStats: $("trainStats"),
+  loadTrainGame: $("loadTrainGame"),
+  randomTrainGame: $("randomTrainGame"),
+  pgnDialog: $("pgnDialog"),
+  pgnForm: $("pgnForm"),
+  pgnText: $("pgnText"),
+  pgnError: $("pgnError"),
   openSettings: $("openSettings"),
   settingsDialog: $("settingsDialog"),
   explorerCard: $("explorerCard"),
@@ -429,6 +455,28 @@ function buildUi() {
   ui.tabPuzzle.onclick = () => selectMode("puzzle");
   ui.tabShadow.onclick = () => selectMode("shadow");
   ui.tabExplore.onclick = () => selectMode("explore");
+  ui.tabTrain.onclick = () => selectMode("train");
+  ui.randomTrainGame.onclick = e => {
+    e.currentTarget.blur();  // so Enter goes to the move being typed, not this button
+    startTraining(randomTrainingPgn());
+  };
+  ui.loadTrainGame.onclick = e => {
+    e.currentTarget.blur();
+    ui.pgnError.textContent = "";
+    ui.pgnDialog.showModal();
+    ui.pgnText.select();
+  };
+  ui.pgnForm.addEventListener("submit", e => {
+    if (e.submitter?.value !== "load") return;
+    e.preventDefault();  // stay open if the PGN can't be used
+    try {
+      const parsed = parseTrainingGame(ui.pgnText.value);
+      ui.pgnDialog.close();
+      startTraining(ui.pgnText.value, parsed);
+    } catch (error) {
+      ui.pgnError.textContent = error.message;
+    }
+  });
   ui.openSettings.onclick = () => ui.settingsDialog.showModal();
   ui.lichessToken.onchange = () => {
     lichessFailed.clear();
@@ -510,18 +558,22 @@ function updateModeUi() {
   const isPuzzle = mode === "puzzle";
   const isShadow = mode === "shadow";
   const isExplore = mode === "explore";
+  const isTrain = mode === "train";
+  ui.tabTrain.setAttribute("aria-selected", String(isTrain));
+  ui.trainCard.hidden = !isTrain;
+  $("undo").disabled = isTrain;
   ui.tabPlay.setAttribute("aria-selected", String(mode === "play"));
   ui.tabPuzzle.setAttribute("aria-selected", String(isPuzzle));
   ui.tabExplore.setAttribute("aria-selected", String(isExplore));
   ui.tabShadow.setAttribute("aria-selected", String(isShadow));
-  ui.modePanel.setAttribute("aria-labelledby", { puzzle: "tabPuzzle", shadow: "tabShadow", explore: "tabExplore" }[mode] || "tabPlay");
+  ui.modePanel.setAttribute("aria-labelledby", { puzzle: "tabPuzzle", shadow: "tabShadow", explore: "tabExplore", train: "tabTrain" }[mode] || "tabPlay");
   ui.playOptions.hidden = isShadow;
   ui.explorerCard.hidden = !isExplore;
-  ui.playAsRow.hidden = isExplore;
+  ui.playAsRow.hidden = isExplore || isTrain;
   ui.shadowOptions.hidden = !isShadow;
   ui.puzzleOptions.hidden = !isPuzzle;
   ui.puzzleProgressCard.hidden = !isPuzzle;
-  ui.newGame.textContent = isPuzzle ? "Restart puzzle" : isShadow ? "Reset board" : "New game";
+  ui.newGame.textContent = isPuzzle ? "Restart puzzle" : isShadow ? "Reset board" : isTrain ? "Restart game" : "New game";
   ui.puzzleGoal.value = puzzleGoal;
   updateEvalVisibility();
 }
@@ -1049,7 +1101,9 @@ function onKey(e) {
     return;
   }
   const t = e.target;
-  if (t.matches?.("input[type=number], input[type=text], select, textarea") || ui.gameOver.open || ui.settingsDialog.open) return;
+  if (t.matches?.("input[type=number], input[type=text], select, textarea") || ui.gameOver.open ||
+      ui.settingsDialog.open || ui.pgnDialog.open) return;
+  if (mode === "train" && onTrainingKey(e)) return;
   const key = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && key === "z") {
     e.preventDefault();
@@ -1112,7 +1166,7 @@ function pieceSrc(set, color, type) {
 }
 
 function updateEvalVisibility() {
-  ui.eval.hidden = mode !== "puzzle" && !ui.showEval.checked;
+  ui.eval.hidden = mode === "train" || (mode !== "puzzle" && !ui.showEval.checked);
 }
 
 function onShowEval() {
@@ -1357,6 +1411,7 @@ function playView() {
     targets: selected && ui.showMoves.checked ? game.moves({ square: selected, verbose: true }) : [],
     suggestedMoves,
     explorerArrow: mode === "explore" && explorerHover !== null ? explorerLines[explorerHover]?.move ?? null : null,
+    trainArrow: trainingArrow(),
     markedArrows,
     animation: computerMoveAnimation,
     drag: drag && selected ? { from: selected, piece: drag.piece, x: drag.x, y: drag.y } : null,
@@ -1442,6 +1497,9 @@ function redraw() {
 
   for (const move of view.suggestedMoves) {
     drawArrow(move.from, move.to, move.color, SUGGESTED_ARROW_SHAPE);
+  }
+  if (view.trainArrow) {
+    drawArrow(view.trainArrow.from, view.trainArrow.to, TRAINING_ARROW, SUGGESTED_ARROW_SHAPE);
   }
   if (view.explorerArrow) {
     drawArrow(view.explorerArrow.from, view.explorerArrow.to, EXPLORER_HOVER_ARROW, SUGGESTED_ARROW_SHAPE);
@@ -1630,12 +1688,12 @@ function updateMoveList() {
 // ------------------------------------------------------------ user input
 
 function userCanMove() {
-  return mode !== "shadow" && !thinking && !computerMoveAnimation && !promoCancel && !puzzleFinished &&
+  return mode !== "shadow" && mode !== "train" && !thinking && !computerMoveAnimation && !promoCancel && !puzzleFinished &&
     game.turn() === userColor && !game.isGameOver();
 }
 
 function canQueuePremove() {
-  return !puzzleFinished && !game.isGameOver() &&
+  return mode !== "train" && !puzzleFinished && !game.isGameOver() &&
     (game.turn() !== userColor || computerMoveAnimation !== null);
 }
 
@@ -1910,6 +1968,7 @@ function startGame(fen) {
     userColor = game.turn();  // the user moves for both sides
     flipped = wasFlipped;
   }
+  if (mode === "train") resetTraining();
   selected = null;
   drag = null;
   rightDrag = null;
@@ -1935,6 +1994,10 @@ function afterPositionChange() {
   }
   requestAnalysis();
   if (puzzleFinished) return;
+  if (mode === "train") {
+    trainingStep();
+    return;
+  }
   if (mode === "shadow") {
     setStatus(`Shadow position — ${game.turn() === "w" ? "White" : "Black"} to move.`);
     return;
@@ -1965,7 +2028,7 @@ function afterPositionChange() {
 }
 
 function undo() {
-  if (!game.history().length || promoCancel || puzzleFinished) return;
+  if (!game.history().length || promoCancel || puzzleFinished || mode === "train") return;
   gen++;
   computerMoveAnimation = null;
   markedArrows.length = 0;
@@ -2040,7 +2103,7 @@ function openGameOver(text, title) {
     ui.gameOverText.textContent = text;
     const inPuzzle = mode === "puzzle";
     ui.gameOverRestart.value = inPuzzle ? "restart" : "new";
-    ui.gameOverRestart.textContent = inPuzzle ? "Restart puzzle" : "New game";
+    ui.gameOverRestart.textContent = inPuzzle ? "Restart puzzle" : mode === "train" ? "Play it again" : "New game";
     ui.gameOver.returnValue = "";
     ui.gameOver.showModal();
   }, 400);
@@ -2112,6 +2175,13 @@ function onEngineMove(uci) {
 }
 
 function requestAnalysis() {
+  if (mode === "train") {
+    // Training replays a game: no engine, no suggestions.
+    analysisRequest++;
+    coach?.stop();
+    suggestedMoves = [];
+    return;
+  }
   if (mode === "explore") {
     requestExplorerAnalysis();
     return;
@@ -2552,11 +2622,16 @@ function buildPgn() {
   const d = new Date();
   const pad = n => String(n).padStart(2, "0");
   const exploring = mode === "explore";
-  pgn.setHeader("Event", exploring ? "Analysis" : "Training game");
+  pgn.setHeader("Event", exploring ? "Analysis" : mode === "train" ? training?.title ?? "Training" : "Training game");
   pgn.setHeader("Site", "Chess Trainer");
   pgn.setHeader("Date", `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`);
-  pgn.setHeader("White", exploring ? "?" : userColor === "w" ? you : engine);
-  pgn.setHeader("Black", exploring ? "?" : userColor === "w" ? engine : you);
+  if (mode === "train" && training) {
+    pgn.setHeader("White", training.white);
+    pgn.setHeader("Black", training.black);
+  } else {
+    pgn.setHeader("White", exploring ? "?" : userColor === "w" ? you : engine);
+    pgn.setHeader("Black", exploring ? "?" : userColor === "w" ? engine : you);
+  }
   pgn.setHeader("Result", resultString());
   for (const san of game.history()) pgn.move(san);
   return pgn.pgn();
@@ -2594,6 +2669,225 @@ async function copyText(text, message) {
     }
   }
   setStatus(message);
+}
+
+// ------------------------------------------------------------- training
+//
+// Training replays a game from a PGN. The user plays the side that wins: an arrow shows each of
+// their moves, which they type in algebraic notation; the other side's moves are played for them.
+
+function randomTrainingPgn() {
+  const choices = TRAINING_GAMES.filter(pgn => pgn !== lastTrainingPgn);
+  return choices[Math.floor(Math.random() * choices.length)];
+}
+
+/** Read a PGN for Training, or throw an Error saying why it can't be used. */
+function parseTrainingGame(pgn) {
+  if (!pgn.trim()) throw new Error("Paste a game in PGN first.");
+  const board = new Chess();
+  try {
+    board.loadPgn(pgn);
+  } catch (error) {
+    throw new Error(`Could not read the PGN: ${error.message}`);
+  }
+  const moves = board.history({ verbose: true });
+  if (!moves.length) throw new Error("The PGN has no moves.");
+  const headers = board.getHeaders();
+  let winner, ending;
+  if (board.isCheckmate()) {
+    winner = board.turn() === "w" ? "b" : "w";
+    ending = "checkmate";
+  } else if (headers.Result === "1-0" || headers.Result === "0-1") {
+    winner = headers.Result === "1-0" ? "w" : "b";
+    ending = `${winner === "w" ? "Black" : "White"} resigned`;
+  } else {
+    throw new Error("This game has no winner, so there is no side to play. Training needs a game " +
+      "that ends in checkmate or has a 1-0 or 0-1 result.");
+  }
+  const known = value => (value && !/^[?.\s]*$/.test(value) ? value : null);  // PGN uses "?" and "????.??.??" for unknown
+  return {
+    title: known(headers.Event) ?? "Game",
+    white: known(headers.White) ?? "White",
+    black: known(headers.Black) ?? "Black",
+    date: known(headers.Date),
+    startFen: moves[0].before,
+    moves,
+    winner,
+    ending,
+  };
+}
+
+/** Load a game into Training mode (switching to it) and start it. */
+function startTraining(pgn, parsed = parseTrainingGame(pgn)) {
+  training = parsed;
+  lastTrainingPgn = pgn;
+  if (mode === "train") newGame();
+  else selectMode("train");
+  setStatus(`Loaded ${training.title}. You play ${training.winner === "w" ? "White" : "Black"}.`);
+}
+
+/** Called by startGame() in Training mode: set the board to the game's start, ready to replay it. */
+function resetTraining() {
+  if (!training) {
+    const pgn = randomTrainingPgn();
+    training = parseTrainingGame(pgn);
+    lastTrainingPgn = pgn;
+  }
+  game.load(training.startFen);
+  userColor = training.winner;
+  flipped = userColor === "b";
+  trainIndex = 0;
+  trainInput = "";
+  trainError = "";
+  trainMisses = 0;
+  trainTimes = [];
+  trainFinished = false;
+  ui.trainStats.hidden = true;
+}
+
+/** The arrow for the move the user is to type, or null. */
+function trainingArrow() {
+  if (mode !== "train" || !training || trainFinished || game.turn() !== userColor) return null;
+  return training.moves[trainIndex] ?? null;
+}
+
+function trainingAwaitsUser() {
+  return mode === "train" && training && !trainFinished && trainIndex < training.moves.length &&
+    game.turn() === userColor;
+}
+
+/** After each move: finish, play the other side's reply, or wait for the user's move. */
+function trainingStep() {
+  if (trainIndex >= training.moves.length) {
+    finishTraining();
+    return;
+  }
+  if (game.turn() !== userColor) {
+    const started = gen, ply = trainIndex;
+    setStatus(`${training.moves[ply].color === "w" ? "White" : "Black"} to move…`);
+    renderTraining();
+    setTimeout(() => {
+      if (started === gen && ply === trainIndex && mode === "train") playTrainingMove();
+    }, TRAINING_REPLY_DELAY_MS);
+    return;
+  }
+  trainMoveStart = performance.now();
+  trainMisses = 0;
+  setStatus(`Your move (${userColor === "w" ? "White" : "Black"}): type the arrowed move and press Enter.`);
+  renderTraining();
+}
+
+/** Play the game's next move on the board. */
+function playTrainingMove() {
+  const move = game.move(training.moves[trainIndex].san);
+  trainIndex++;
+  markedSquares.clear();
+  markedArrows.length = 0;
+  animateComputerMove(move);
+  playMoveSound(move);
+  afterPositionChange();
+}
+
+/** Keys while a training game is on: the move being typed. Returns whether the key was used. */
+function onTrainingKey(e) {
+  if (trainFinished || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const { key } = e;
+  // Every character key belongs to the move being typed, so a stray "n" can't start a new game.
+  const typing = key === "Enter" || key === "Backspace" || key === "Escape" || key.length === 1;
+  if (!typing) return false;
+  e.preventDefault();  // Enter mustn't press a focused button, nor Space scroll
+  if (!trainingAwaitsUser()) return true;
+  if (key === "Enter") submitTrainingMove();
+  else if (key === "Backspace") trainInput = trainInput.slice(0, -1);
+  else if (key === "Escape") trainInput = "";
+  else if (TRAINING_INPUT.test(key) && trainInput.length < 10) trainInput += key;
+  else return true;
+  if (key !== "Enter" && key !== "Escape") trainError = "";
+  renderTraining();
+  return true;
+}
+
+/** SAN to compare typed moves by: check marks and annotations optional, 0-0 for O-O allowed. */
+function normalizeSan(san) {
+  return san.trim().replace(/[+#!?]/g, "").replace(/0/g, "O");
+}
+
+function submitTrainingMove() {
+  const typed = trainInput.trim();
+  if (!typed) return;
+  const expected = training.moves[trainIndex];
+  trainInput = "";
+  if (normalizeSan(typed) !== normalizeSan(expected.san)) {
+    trainMisses++;
+    trainError = `"${typed}" is not the arrowed move. Try again.`;
+    return;
+  }
+  trainError = "";
+  trainTimes.push({ ply: trainIndex, san: expected.san, ms: performance.now() - trainMoveStart, misses: trainMisses });
+  playTrainingMove();
+}
+
+const formatSeconds = ms => `${(ms / 1000).toFixed(1)} s`;
+
+/** The move number and dots for a ply of the training game, e.g. "12." or "12…". */
+function trainingMoveNumber(ply) {
+  const move = training.moves[ply];
+  const fullMove = Number(move.before.split(" ")[5]) || 1;
+  return `${fullMove}${move.color === "w" ? "." : "…"}`;
+}
+
+function renderTraining() {
+  if (!training) return;
+  const side = userColor === "w" ? "White" : "Black";
+  ui.trainTitle.replaceChildren(
+    Object.assign(document.createElement("strong"), { textContent: training.title }),
+    ` — ${training.white} vs ${training.black}${training.date ? ` (${training.date})` : ""}. You play ${side}.`);
+  const awaiting = trainingAwaitsUser();
+  ui.trainInput.classList.toggle("active", awaiting);
+  ui.trainInput.classList.toggle("waiting", !awaiting);
+  ui.trainInput.textContent = awaiting ? trainInput
+    : trainFinished ? "Game complete" : "Waiting for the other side…";
+  ui.trainError.textContent = trainError;
+  const yourMoves = training.moves.filter(move => move.color === userColor).length;
+  const last = trainTimes.at(-1);
+  ui.trainProgress.textContent = `Your moves: ${trainTimes.length} / ${yourMoves}` +
+    (last ? ` · last ${last.san} in ${formatSeconds(last.ms)}` : "");
+}
+
+function finishTraining() {
+  trainFinished = true;
+  const times = trainTimes.map(entry => entry.ms);
+  const total = times.reduce((sum, ms) => sum + ms, 0);
+  const misses = trainTimes.reduce((sum, entry) => sum + entry.misses, 0);
+  const average = times.length ? total / times.length : 0;
+  const fastest = trainTimes.reduce((a, b) => (b.ms < a.ms ? b : a), trainTimes[0]);
+  const slowest = trainTimes.reduce((a, b) => (b.ms > a.ms ? b : a), trainTimes[0]);
+  const ending = training.ending === "checkmate" ? "Checkmate" : training.ending;
+  const summary = `${ending}! ${trainTimes.length} moves in ${formatSeconds(total)} ` +
+    `(average ${formatSeconds(average)}), ${misses} wrong ${misses === 1 ? "entry" : "entries"}.`;
+
+  const lines = [
+    summary,
+    fastest ? `Fastest: ${fastest.san} (${formatSeconds(fastest.ms)}) · slowest: ${slowest.san} (${formatSeconds(slowest.ms)})` : "",
+  ].filter(Boolean).map(text => Object.assign(document.createElement("p"), { textContent: text }));
+  const table = document.createElement("table");
+  const head = table.createTHead().insertRow();
+  for (const text of ["#", "Move", "Time", "Wrong"]) head.append(Object.assign(document.createElement("th"), { textContent: text }));
+  const body = table.createTBody();
+  for (const entry of trainTimes) {
+    const row = body.insertRow();
+    for (const text of [trainingMoveNumber(entry.ply), entry.san, formatSeconds(entry.ms), entry.misses || ""]) {
+      row.insertCell().textContent = text;
+    }
+    if (entry.ms > average * 1.5 && entry.ms > 2000) row.cells[2].className = "slow";
+  }
+  const scroll = Object.assign(document.createElement("div"), { className: "train-stats-scroll" });
+  scroll.append(table);
+  ui.trainStats.replaceChildren(...lines, scroll);
+  ui.trainStats.hidden = false;
+  renderTraining();
+  setStatus(`Training complete — ${summary}`);
+  openGameOver(lines.map(p => p.textContent).join(" "), "Training complete");
 }
 
 // ------------------------------------------------------------------ start

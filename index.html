@@ -38,6 +38,7 @@
         <button role="tab" id="tabPlay" aria-selected="true" aria-controls="modePanel">Play</button>
         <button role="tab" id="tabPuzzle" aria-selected="false" aria-controls="modePanel">Puzzle</button>
         <button role="tab" id="tabExplore" aria-selected="false" aria-controls="modePanel">Explorer</button>
+        <button role="tab" id="tabTrain" aria-selected="false" aria-controls="modePanel">Training</button>
         <button role="tab" id="tabShadow" aria-selected="false" aria-controls="modePanel">Shadow</button>
       </nav>
 
@@ -63,6 +64,21 @@
             <ol class="explorer-lines" id="explorerLines" aria-label="Stockfish's top moves"></ol>
             <p class="explorer-info" id="explorerInfo" aria-live="polite"></p>
             <p class="explorer-info" id="explorerLichess"></p>
+          </fieldset>
+
+          <fieldset class="card train-card" id="trainCard" hidden>
+            <legend>Training</legend>
+            <p class="train-title" id="trainTitle"></p>
+            <div class="train-input" id="trainInput" aria-live="polite"></div>
+            <p class="train-error" id="trainError" role="alert"></p>
+            <p class="train-progress" id="trainProgress"></p>
+            <div class="train-stats" id="trainStats" hidden></div>
+            <div class="buttons">
+              <button type="button" id="loadTrainGame">Load PGN…</button>
+              <button type="button" id="randomTrainGame">Random game</button>
+            </div>
+            <p class="keys">Type the move the arrow shows (e.g. <kbd>Nc3</kbd>) and press <kbd>Enter</kbd>.
+              <kbd>Backspace</kbd> deletes a character, <kbd>Esc</kbd> clears.</p>
           </fieldset>
 
           <fieldset class="card">
@@ -162,7 +178,7 @@
 
       <fieldset class="card">
         <legend>Help</legend>
-        <p class="keys">Shortcuts: <kbd>N</kbd> new game · <kbd>Z</kbd> undo · <kbd>F</kbd> flip · <kbd>Space</kbd> top engine move (Explorer)</p>
+        <p class="keys">Shortcuts: <kbd>N</kbd> new game · <kbd>Z</kbd> undo · <kbd>F</kbd> flip · <kbd>Space</kbd> top engine move (Explorer). In Training, keys type the move.</p>
       </fieldset>
     </aside>
   </main>
@@ -246,6 +262,22 @@
       </div>
       <div class="settings-actions">
         <button value="close" class="primary">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="pgnDialog" class="settings-dialog" aria-labelledby="pgnTitle">
+    <form method="dialog" class="settings-form" id="pgnForm">
+      <h2 id="pgnTitle">Load a game</h2>
+      <div class="settings-body">
+        <label for="pgnText">Paste the game's PGN. You play the side that wins; the other side's
+          moves are played for you.</label>
+        <textarea id="pgnText" class="pgn-text" rows="12" spellcheck="false"></textarea>
+        <p class="train-error" id="pgnError" role="alert"></p>
+      </div>
+      <div class="settings-actions">
+        <button value="cancel" formnovalidate>Cancel</button>
+        <button value="load" class="primary">Load</button>
       </div>
     </form>
   </dialog>

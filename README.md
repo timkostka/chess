@@ -24,6 +24,11 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   the top move. With a Lichess API token (Settings), a "Prob." column shows how often Lichess
   rapid players rated 1200–2000 chose each move. Explorer's thinking time and depth limit are in
   Settings
+- Training mode replays a game from its PGN so you can practise notation: you play the winning
+  side, an arrow shows each of your moves, and you type it (e.g. `Nc3`, then Enter; Backspace
+  deletes, Esc clears). Wrong entries are rejected. The other side's moves are played for you,
+  and when the game ends you get how long each move took to type. Load your own PGN or pick a
+  random game from the 10 built-in ones (`training-games.js`)
 - Shadow mode watches a shared window or screen, finds the chessboard in it automatically, reads
   the position locally once the board is still, and shows Stockfish suggestions. White on bottom
   and White to move are the defaults; choose another orientation or turn, and adjust Shadow engine
