@@ -28,6 +28,19 @@ const MAX_SUGGESTED_MOVES = 5;
 const STRAIGHT_KNIGHT_ARROW = true;
 const EVAL_TIME_MS = 100;
 const EXPLORER_LINES = 5;  // engine moves listed in Explorer mode
+// Lichess Opening Explorer, for how often players chose each move (Explorer mode). Requests are
+// sent one at a time, at least LICHESS_MIN_INTERVAL_MS apart (start to start).
+let LICHESS_MIN_INTERVAL_MS = 250;
+const LICHESS_EXPLORER_URL = "https://explorer.lichess.ovh/lichess";
+const LICHESS_QUERY = {
+  variant: "standard",
+  speeds: "rapid",
+  ratings: "1200,1400,1600,1800",  // rating bands starting at these: 1200–1999
+  moves: "40",
+  topGames: "0",
+  recentGames: "0",
+};
+const LICHESS_RATE_LIMITED_PAUSE_MS = 60000;  // Lichess asks for a full minute after HTTP 429
 
 // Piece images live in pieces/<set>/{w,b}{K,Q,R,B,N,P}.png (sets from lichess.org, see pieces/README.md).
 const PIECE_SETS = ["alpha", "cardinal", "cburnett", "fresca", "maestro", "merida", "neo", "staunty"];
@@ -244,6 +257,14 @@ let explorerLines = [];   // Explorer: Stockfish's top moves in the current posi
 let explorerHover = null; // index into explorerLines of the move pointed at, or null
 let explorerDepth = 0;
 let explorerSearching = false;
+let explorerFen = null;   // the position explorerLines are for
+const lichessStats = new Map();  // FEN -> {total, games: Map(SAN -> games)} from the Lichess explorer
+const lichessFailed = new Map(); // FEN -> why it couldn't be fetched
+let lichessWanted = null;        // FEN waiting to be fetched
+let lichessBusy = false;         // a request is in flight
+let lichessLastRequest = -Infinity;
+let lichessPausedUntil = 0;
+let lichessTimer = null;
 let shadowStream = null;
 let shadowCaptureTimer = null;
 let shadowBox = null;              // the board in the frame, {x, y, size} in frame pixels
@@ -325,7 +346,10 @@ const ui = {
   explorerCard: $("explorerCard"),
   explorerLines: $("explorerLines"),
   explorerInfo: $("explorerInfo"),
+  explorerLichess: $("explorerLichess"),
+  lichessToken: $("lichessToken"),
   explorerTime: $("explorerTime"),
+  explorerMaxDepth: $("explorerMaxDepth"),
   playAsRow: $("playAsRow"),
   puzzleOptions: $("puzzleOptions"),
   puzzleGoal: $("puzzleGoal"),
@@ -406,6 +430,10 @@ function buildUi() {
   ui.tabShadow.onclick = () => selectMode("shadow");
   ui.tabExplore.onclick = () => selectMode("explore");
   ui.openSettings.onclick = () => ui.settingsDialog.showModal();
+  ui.lichessToken.onchange = () => {
+    lichessFailed.clear();
+    if (mode === "explore") requestLichessStats(game.fen());
+  };
   ui.settingsDialog.addEventListener("click", e => {
     // a click on the backdrop (outside the box) closes the dialog
     const r = ui.settingsDialog.getBoundingClientRect();
@@ -414,9 +442,11 @@ function buildUi() {
       ui.settingsDialog.close();
     }
   });
-  ui.explorerTime.onchange = () => {
-    if (mode === "explore") requestAnalysis();
-  };
+  for (const input of [ui.explorerTime, ui.explorerMaxDepth]) {
+    input.onchange = () => {
+      if (mode === "explore") requestAnalysis();
+    };
+  }
   ui.explorerLines.addEventListener("mouseover", e => setExplorerHover(explorerLineIndex(e.target)));
   ui.explorerLines.addEventListener("mouseleave", () => setExplorerHover(null));
   ui.explorerLines.addEventListener("focusin", e => setExplorerHover(explorerLineIndex(e.target)));
@@ -504,6 +534,7 @@ function selectMode(nextMode) {
     coach?.stop();  // don't make the next mode wait for a long Explorer search
     explorerLines = [];
     explorerHover = null;
+    lichessWanted = null;
   }
   mode = nextMode;
   updateModeUi();
@@ -1093,7 +1124,8 @@ function onShowEval() {
 
 const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime",
   "alwaysPromoteToQueen", "endPuzzlesEarly", "showEval", "showMoves",
-  "showSuggestedMoves", "showSuggestedAnnotations", "pieceSet", "theme", "shadowDepth", "shadowThinkTime", "explorerTime"];
+  "showSuggestedMoves", "showSuggestedAnnotations", "pieceSet", "theme", "shadowDepth", "shadowThinkTime", "explorerTime",
+  "explorerMaxDepth", "lichessToken"];
 
 function loadSettings() {
   let saved;
@@ -2214,14 +2246,18 @@ function requestExplorerAnalysis() {
   explorerHover = null;
   explorerDepth = 0;
   explorerSearching = false;
+  explorerFen = game.fen();
   const result = outcome();
   if (result) {
     evalInfo = result.winner === null ? [0.5, "½"] : result.winner === "w" ? [1, "1-0"] : [0, "0-1"];
     drawEvalBar();
     redraw();
     renderExplorerLines(`No moves: ${result.reason}.`);
+    lichessWanted = null;
+    ui.explorerLichess.textContent = "";
     return;
   }
+  requestLichessStats(explorerFen);
   explorerSearching = true;
   renderExplorerLines("Stockfish is thinking…");
   redraw();
@@ -2231,13 +2267,15 @@ function requestExplorerAnalysis() {
   const position = enginePosition();
   const legalMoves = game.moves({ verbose: true });
   const expected = Math.min(EXPLORER_LINES, legalMoves.length);
-  const movetime = Number(ui.explorerTime.value) * 1000;
+  const limits = { movetime: Number(ui.explorerTime.value) * 1000 };
+  const maxDepth = Number(ui.explorerMaxDepth.value);
+  if (maxDepth) limits.depth = maxDepth;
   const current = () => mode === "explore" && request === analysisRequest && game.fen() === fen;
   runBg(coach, async e => {
     const linesByDepth = new Map();
     e.configure({ ...FULL_STRENGTH, MultiPV: expected });
     try {
-      await e.analyse(position, { movetime }, info => {
+      await e.analyse(position, limits, info => {
         if (!linesByDepth.has(info.depth)) linesByDepth.set(info.depth, new Map());
         const lines = linesByDepth.get(info.depth);
         lines.set(info.multipv, info);
@@ -2261,7 +2299,7 @@ function requestExplorerAnalysis() {
   });
 }
 
-/** Keep one depth's lines: each move with its score and how much worse it is than the best. */
+/** Keep one depth's lines: each move with its score (and, for arrows, how much worse it is than the best). */
 function showExplorerLines(depth, infos, legalMoves, fen, turn) {
   infos.sort((a, b) => a.multipv - b.multipv);
   const best = infos[0].score;
@@ -2273,7 +2311,6 @@ function showExplorerLines(depth, infos, legalMoves, fen, turn) {
       score: info.score,  // for the side to move
       whiteScore: whitePov(info.score, turn),
       gap: Math.max(0, scoreInCentipawns(best) - scoreInCentipawns(info.score)),
-      change: scoreChange(best, info.score),
       pv: pvSan(fen, info.pv),
     };
   }).filter(Boolean);
@@ -2323,18 +2360,6 @@ function formatScore(score) {
   return `${sign}${Math.abs(score.value / 100).toFixed(2)}`;
 }
 
-/** How the evaluation changes, for the side to move, when it plays this move instead of the best. */
-function scoreChange(best, score) {
-  if (best.type === score.type && best.value === score.value) return { text: "0.00", worse: false };
-  if (best.type === "cp" && score.type === "cp") {
-    return { text: `−${((best.value - score.value) / 100).toFixed(2)}`, worse: true };
-  }
-  if (best.type === "mate" && best.value > 0) {
-    return { text: score.type === "mate" && score.value > 0 ? "slower" : "no mate", worse: true };
-  }
-  return { text: score.type === "mate" && score.value < 0 ? "mated" : "—", worse: true };
-}
-
 /**
  * Show explorerLines in the panel. Rows are updated in place while their number stays the same,
  * so a click or keyboard focus isn't lost when a deeper search refreshes the list.
@@ -2346,7 +2371,7 @@ function renderExplorerLines(message) {
     const head = document.createElement("li");
     head.className = "explorer-head";
     head.setAttribute("aria-hidden", "true");
-    head.append(...["Move", "Eval", "Change", "Line"].map((text, i) => {
+    head.append(...["Move", "Eval", "Prob.", "Line"].map((text, i) => {
       const span = document.createElement("span");
       span.textContent = text;
       if (i === 1 || i === 2) span.style.textAlign = "right";
@@ -2358,7 +2383,7 @@ function renderExplorerLines(message) {
       button.type = "button";
       button.className = "explorer-line";
       button.dataset.index = index;
-      for (const className of ["explorer-move", "explorer-score", "explorer-change", "explorer-pv"]) {
+      for (const className of ["explorer-move", "explorer-score", "explorer-prob", "explorer-pv"]) {
         const span = document.createElement("span");
         span.className = className;
         button.append(span);
@@ -2370,19 +2395,123 @@ function renderExplorerLines(message) {
   }
   rows().forEach((button, index) => {
     const line = explorerLines[index];
-    const [san, score, change, pv] = button.children;
+    const [san, score, probability, pv] = button.children;
     san.textContent = line.move.san;
     score.textContent = formatScore(line.whiteScore);
-    change.textContent = line.change.text;
-    change.classList.toggle("worse", line.change.worse);
+    probability.textContent = explorerProbability(line);
     pv.textContent = line.pv.slice(1).join(" ");
     button.classList.toggle("hover", index === explorerHover);
     button.title = `${line.pv.join(" ")}${index === 0 ? "  (Space)" : ""}`;
-    button.setAttribute("aria-label", `${line.move.san}, evaluation ${score.textContent}, change ${line.change.text}`);
+    button.setAttribute("aria-label", `${line.move.san}, evaluation ${score.textContent}, ` +
+      `played in ${probability.textContent} of games`);
   });
+  renderLichessInfo();
   ui.explorerInfo.textContent = message ?? (explorerLines.length
     ? `Depth ${explorerDepth}${explorerSearching ? " · still searching…" : ""}`
     : explorerSearching ? "Stockfish is thinking…" : "");
+}
+
+// ------------------------------------------------------ lichess explorer
+
+/** How often players chose this move: "34%", "2.5%", "<0.1%"; "-" while the query is pending. */
+function explorerProbability(line) {
+  const stats = lichessStats.get(explorerFen);
+  if (!stats) return lichessFailed.has(explorerFen) || !lichessToken() ? "?" : "-";
+  if (!stats.total) return "n/a";
+  const share = (stats.games.get(line.move.san) ?? 0) / stats.total * 100;
+  if (share === 0) return "0%";
+  if (share < 0.1) return "<0.1%";
+  return share < 10 ? `${share.toFixed(1)}%` : `${Math.round(share)}%`;
+}
+
+function renderLichessInfo() {
+  let text = "";
+  const stats = lichessStats.get(explorerFen);
+  if (!lichessToken()) text = "Add a LiChess Token in Settings to see how often players choose each move.";
+  else if (stats) {
+    text = stats.total
+      ? `${stats.total.toLocaleString()} Lichess games`
+      : "0 Lichess games";
+  } else if (lichessFailed.has(explorerFen)) text = `Lichess: ${lichessFailed.get(explorerFen)}`;
+  else if (performance.now() < lichessPausedUntil) text = "Lichess asked to slow down; trying again in a minute.";
+  else text = "Asking Lichess how often each move is played…";
+  ui.explorerLichess.textContent = text;
+}
+
+function lichessToken() {
+  return ui.lichessToken.value.trim();
+}
+
+/** Fetch Lichess statistics for fen (the latest request replaces any not yet sent). */
+function requestLichessStats(fen) {
+  lichessFailed.delete(fen);  // a position that failed before is tried again
+  lichessWanted = fen;
+  pumpLichess();
+  if (fen === explorerFen) refreshExplorerProbabilities();
+}
+
+/** Update the Prob. column and the Lichess note without touching the rest of the list. */
+function refreshExplorerProbabilities() {
+  ui.explorerLines.querySelectorAll(".explorer-line").forEach((button, index) => {
+    if (explorerLines[index]) button.children[2].textContent = explorerProbability(explorerLines[index]);
+  });
+  renderLichessInfo();
+}
+
+/** Send the wanted request if none is in flight and the interval since the last one has passed. */
+function pumpLichess() {
+  if (lichessBusy || lichessTimer !== null || lichessWanted === null) return;
+  const fen = lichessWanted;
+  if (mode !== "explore" || lichessStats.has(fen) || lichessFailed.has(fen) || !lichessToken()) {
+    lichessWanted = null;
+    if (fen === explorerFen) refreshExplorerProbabilities();
+    return;
+  }
+  const wait = Math.max(lichessLastRequest + LICHESS_MIN_INTERVAL_MS, lichessPausedUntil) - performance.now();
+  if (wait > 0) {
+    lichessTimer = setTimeout(() => {
+      lichessTimer = null;
+      pumpLichess();
+    }, wait);
+    return;
+  }
+  lichessBusy = true;
+  lichessLastRequest = performance.now();
+  if (lichessWanted === fen) lichessWanted = null;
+  fetchLichessStats(fen, lichessToken())
+    .then(stats => lichessStats.set(fen, stats))
+    .catch(error => {
+      if (error.status === 429) {
+        lichessPausedUntil = performance.now() + LICHESS_RATE_LIMITED_PAUSE_MS;
+        lichessWanted ??= fen;  // try again after the pause
+      } else {
+        lichessFailed.set(fen, error.status ? error.message
+          : error.name === "TimeoutError" ? "no answer in time." : "could not reach Lichess.");
+      }
+    })
+    .finally(() => {
+      lichessBusy = false;
+      if (mode === "explore" && fen === explorerFen) refreshExplorerProbabilities();
+      pumpLichess();
+    });
+}
+
+async function fetchLichessStats(fen, token) {
+  const url = `${LICHESS_EXPLORER_URL}?${new URLSearchParams({ ...LICHESS_QUERY, fen })}`;
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) {
+    const error = new Error(response.status === 401 ? "the LiChess Token was not accepted (check it in Settings)."
+      : response.status === 429 ? "too many requests." : `request failed (HTTP ${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  const data = await response.json();
+  const games = new Map();
+  for (const move of data.moves || []) games.set(move.san, move.white + move.draws + move.black);
+  return { total: data.white + data.draws + data.black, games };
 }
 
 function explorerLineIndex(target) {

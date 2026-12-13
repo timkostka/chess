@@ -62,15 +62,7 @@
             <legend>Engine moves</legend>
             <ol class="explorer-lines" id="explorerLines" aria-label="Stockfish's top moves"></ol>
             <p class="explorer-info" id="explorerInfo" aria-live="polite"></p>
-            <div class="row">
-              <label for="explorerTime">Thinking time (s):</label>
-              <select id="explorerTime">
-                <option>1</option><option selected>3</option><option>5</option>
-                <option>10</option><option>30</option>
-              </select>
-            </div>
-            <p class="keys">Point at a move to see it on the board; click it to play it, or press
-              <kbd>Space</kbd> for the top move. Move pieces for both sides on the board.</p>
+            <p class="explorer-info" id="explorerLichess"></p>
           </fieldset>
 
           <fieldset class="card">
@@ -206,6 +198,35 @@
               <option>1</option><option>2</option><option>5</option>
             </select>
           </div>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Explorer</legend>
+          <div class="grid2">
+            <label for="explorerTime">Thinking time (s):</label>
+            <select id="explorerTime">
+              <option>1</option><option selected>3</option><option>5</option>
+              <option>10</option><option>30</option>
+            </select>
+            <label for="explorerMaxDepth">Engine depth:</label>
+            <select id="explorerMaxDepth">
+              <option value="0" selected>No limit</option>
+              <option>10</option><option>12</option><option>14</option><option>16</option>
+              <option>18</option><option>20</option><option>24</option><option>30</option>
+            </select>
+          </div>
+          <p class="settings-note">Stockfish stops at whichever limit comes first.</p>
+        </fieldset>
+
+        <fieldset class="card">
+          <legend>Lichess</legend>
+          <div class="grid2">
+            <label for="lichessToken">LiChess Token:</label>
+            <input type="text" id="lichessToken" autocomplete="off" spellcheck="false" placeholder="lip_…">
+          </div>
+          <p class="settings-note">Used in Explorer to show how often players rated 1200–2000 chose each
+            move in Lichess rapid games. Create a token with no permissions at
+            lichess.org/account/oauth/token. It is kept in this browser only.</p>
         </fieldset>
 
         <fieldset class="card">

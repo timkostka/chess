@@ -319,26 +319,29 @@ button.primary:hover { background: var(--accent-hover); }
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-height: 24px;
+  gap: 1px;
+  min-height: 20px;
 }
+/* Columns are sized in px (not em) so the smaller header text lines up with the rows. */
 .explorer-line, .explorer-head {
   display: grid;
-  grid-template-columns: 4.2em 4.6em 4.6em minmax(0, 1fr);
+  grid-template-columns: 44px 50px 44px minmax(0, 1fr);
   align-items: baseline;
   gap: 6px;
   width: 100%;
+  box-sizing: border-box;
+  padding: 1px 6px;
+  border: 1px solid transparent;
   text-align: left;
-  font: 13px/1.5 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  font: 12px/1.35 ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace;
 }
-.explorer-line { padding: 3px 8px; }
+.explorer-line { border-color: var(--border); }
 .explorer-line.hover { background: var(--button-hover); border-color: var(--accent); }
-.explorer-head { padding: 0 9px; color: var(--muted); font-size: 11px; }
+.explorer-head { padding-block: 0; color: var(--muted); font-size: 11px; }
 .explorer-move { font-weight: 700; }
-.explorer-score, .explorer-change { text-align: right; }
-.explorer-change.worse { color: #ff887d; }
+.explorer-score, .explorer-prob { text-align: right; }
 .explorer-pv { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.explorer-info { margin: 0; color: var(--muted); font-size: 12px; }
+.explorer-info { margin: 0; color: var(--muted); font-size: 11px; }
 
 .puzzle-progress { display: flex; flex-wrap: wrap; gap: 4px; min-height: 32px; }
 .puzzle-progress img { width: 32px; height: 32px; object-fit: contain; }
@@ -519,6 +522,7 @@ dialog p { margin: 0 0 16px; font-size: 15px; }
   overflow-y: auto;
   min-height: 0;
 }
+.settings-dialog .settings-note { margin: 0; color: var(--muted); font-size: 12px; }
 .settings-actions { display: flex; justify-content: flex-end; padding: 14px 20px 18px; }
 .settings-actions button { min-width: 96px; }
 

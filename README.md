@@ -20,8 +20,10 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
 - Puzzle mode with win or draw goals, progress tracking, and restartable FEN positions; add
   `?goal=win` or `?goal=draw` to open a puzzle directly
 - Explorer mode: move for both sides while Stockfish lists its top five moves with their
-  evaluation and how much each loses against the best; point at one to see it on the board, click
-  it to play it, or press Space to play the top move
+  evaluation; point at one to see it on the board, click it to play it, or press Space to play
+  the top move. With a Lichess API token (Settings), a "Prob." column shows how often Lichess
+  rapid players rated 1200–2000 chose each move. Explorer's thinking time and depth limit are in
+  Settings
 - Shadow mode watches a shared window or screen, finds the chessboard in it automatically, reads
   the position locally once the board is still, and shows Stockfish suggestions. White on bottom
   and White to move are the defaults; choose another orientation or turn, and adjust Shadow engine
