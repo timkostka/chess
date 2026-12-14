@@ -28,10 +28,10 @@ const SUGGESTED_MOVE_CUTOFF = 100;
 const MAX_SUGGESTED_MOVES = 5;
 const STRAIGHT_KNIGHT_ARROW = true;
 const EVAL_TIME_MS = 100;
-const EXPLORER_LINES = 5;
+const EXPLORER_LINES = 5;  // engine moves listed in Explorer mode
 const TRAINING_ARROW = "#15781BD0";        // Training: the move the user is to type
 const TRAINING_REPLY_DELAY_MS = 500;       // Training: pause before the other side's move
-const TRAINING_INPUT = /^[a-hA-Z0-9x+#=-]$/;  // characters a move in SAN can contain (plus 0 for castling)  // engine moves listed in Explorer mode
+const TRAINING_INPUT = /^[a-hA-Z0-9x+#=-]$/;  // characters a move in SAN can contain (plus 0 for castling)
 // Lichess Opening Explorer, for how often players chose each move (Explorer mode). Requests are
 // sent one at a time, at least LICHESS_MIN_INTERVAL_MS apart (start to start).
 let LICHESS_MIN_INTERVAL_MS = 250;
@@ -866,6 +866,19 @@ function applyShadowOptions() {
 }
 
 /**
+ * Castling rights a screenshot can suggest: a king on its starting square may castle towards each
+ * rook still on its starting square. ("-" when none.)
+ */
+function castlingRights(placement) {
+  const ranks = placement.split("/").map(rank => rank.replace(/\d/g, n => ".".repeat(Number(n))));
+  const [eighth, first] = [ranks[0], ranks[7]];
+  let rights = "";
+  if (first[4] === "K") rights += (first[7] === "R" ? "K" : "") + (first[0] === "R" ? "Q" : "");
+  if (eighth[4] === "k") rights += (eighth[7] === "r" ? "k" : "") + (eighth[0] === "r" ? "q" : "");
+  return rights || "-";
+}
+
+/**
  * The position for what was read, with the bottom side and side to move chosen in the panel:
  * {fen, turn, bottom, note}, or {fen, error} when it is not a legal position.
  */
@@ -873,7 +886,7 @@ function shadowPosition(result) {
   const bottom = ui.shadowBottomBlack.checked ? "b" : "w";
   let turn = ui.shadowTurnBlack.checked ? "b" : "w";
   const placement = vision.placementFen(result.grid, bottom === "b");
-  const fenFor = side => `${placement} ${side} - - 0 1`;
+  const fenFor = side => `${placement} ${side} ${castlingRights(placement)} - 0 1`;
   const { ok, error } = validateFen(fenFor(turn));
   if (!ok) return { fen: fenFor(turn), error: error.replace(/^Invalid FEN: /, "") };
   // The side not to move can't be in check (and Stockfish crashes on such a position), so a side
