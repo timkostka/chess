@@ -287,6 +287,7 @@ let searchedShadowFrame = null;    // thumbnail of the last whole frame searched
 let shadowProcessing = false;
 let lastBoardSearch = 0;
 let shadowVisionResult = null;
+let shadowLastMove = null;         // {from, to}: the last move highlighted on the screen, shown on the board
 let shadowManual = false;          // moves were made on the board: it no longer follows the screen
 const SHADOW_MANUAL_LIGHTEN = 0.3; // squares are this much lighter while shadowManual
 const SHADOW_FRAME_MAX = 2560;     // longest side of the frames analysed
@@ -993,6 +994,10 @@ function shadowPosition(result) {
 /** Show a position read from the screen (`reload`: even if the board already has that FEN). */
 function showShadowPosition(result, reload = false) {
   const position = shadowPosition(result);
+  // Highlight the last move the screen shows, if it agrees with the side to move.
+  const highlighted = !position.error && result.lastMove && result.lastMove.mover !== position.turn;
+  const [from, to] = highlighted ? result.lastMove.squares.map(square => displayedSquareName(square, position.bottom)) : [];
+  shadowLastMove = highlighted ? { from, to } : null;
   ui.shadowFen.textContent = position.fen;
   if (position.error) {
     shadowNotes = "";
@@ -1214,6 +1219,11 @@ function onKey(e) {
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Escape" && mode === "shadow" && shadowManual) {
+    e.preventDefault();
+    restoreShadowPosition();
+    return;
+  }
   if (e.key === " " && mode === "explore") {
     e.preventDefault();  // also keeps Space from pressing a focused button or scrolling
     if (!e.repeat) playExplorerLine(0);
@@ -1369,7 +1379,9 @@ function isLightSquare(square) {
 
 function lastMove() {
   const history = game.history({ verbose: true });
-  return history[history.length - 1] || null;
+  if (history.length) return history[history.length - 1];
+  // A Shadow position read from the screen has no moves, but may show which move was last.
+  return mode === "shadow" ? shadowLastMove : null;
 }
 
 function squareColor(square) {
@@ -2075,6 +2087,7 @@ function startGame(fen) {
     userColor = game.turn();
     flipped = false;
   }
+  shadowLastMove = null;
   setShadowManual(false);
   if (mode === "explore") {
     userColor = game.turn();  // the user moves for both sides
