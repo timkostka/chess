@@ -378,6 +378,7 @@ const ui = {
   explorerInfo: $("explorerInfo"),
   explorerLichess: $("explorerLichess"),
   lichessToken: $("lichessToken"),
+  shadowLichessOdds: $("shadowLichessOdds"),
   explorerTime: $("explorerTime"),
   explorerMaxDepth: $("explorerMaxDepth"),
   playAsRow: $("playAsRow"),
@@ -486,7 +487,13 @@ function buildUi() {
   ui.openSettings.onclick = () => ui.settingsDialog.showModal();
   ui.lichessToken.onchange = () => {
     lichessFailed.clear();
-    if (mode === "explore") requestLichessStats(game.fen());
+    if (lichessQueriesWanted()) requestLichessStats(game.fen());
+  };
+  ui.shadowLichessOdds.onchange = () => {
+    if (mode !== "shadow") return;
+    if (ui.shadowLichessOdds.checked) requestLichessStats(game.fen());
+    else lichessWanted = null;
+    redraw();
   };
   ui.settingsDialog.addEventListener("click", e => {
     // a click on the backdrop (outside the box) closes the dialog
@@ -595,6 +602,7 @@ function selectMode(nextMode) {
     explorerHover = null;
     lichessWanted = null;
   }
+  if (mode === "shadow") lichessWanted = null;
   mode = nextMode;
   updateModeUi();
   newGame(mode === "puzzle" ? puzzleStartFen : mode === "shadow" ? START_FEN : playStartFen);
@@ -820,10 +828,14 @@ async function processShadowCapture(image) {
     previousShadowFrame = processedShadowFrame = shadowThumbnail(shadowBox);
     drawShadowPreview(result.box);
     result.lastMove = lastMoveFromHighlight(result);
+    result.startPosition = !result.lastMove &&
+      vision.placementFen(result.grid, ui.shadowBottomBlack.checked) === START_FEN.split(" ")[0];
     if (result.lastMove) {
       // The side that didn't make the highlighted move is to move. Set the choice in the panel,
       // which can still be changed by hand for this board.
       (result.lastMove.mover === "w" ? ui.shadowTurnBlack : ui.shadowTurnWhite).checked = true;
+    } else if (result.startPosition) {
+      ui.shadowTurnWhite.checked = true;  // no move made yet: White starts
     }
     shadowVisionResult = result;
     if (!shadowManual) showShadowPosition(result);  // else kept for Restore
@@ -982,6 +994,8 @@ function shadowPosition(result) {
   if (result.lastMove && result.lastMove.mover !== turn) {
     const [a, b] = result.lastMove.squares.map(square => displayedSquareName(square, bottom));
     note = `Last move highlighted (${a}, ${b}): ${turn === "w" ? "White" : "Black"} to move.`;
+  } else if (result.startPosition && turn === "w") {
+    note = "Starting position: White to move.";
   }
   if (sideNotToMoveInCheck(fenFor(turn))) {
     if (sideNotToMoveInCheck(fenFor(other))) return { fen: fenFor(turn), error: "both kings are in check" };
@@ -1299,7 +1313,7 @@ function onShowEval() {
 const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime",
   "alwaysPromoteToQueen", "endPuzzlesEarly", "showEval", "showMoves",
   "showSuggestedMoves", "showSuggestedAnnotations", "pieceSet", "theme", "shadowDepth", "shadowThinkTime", "explorerTime",
-  "explorerMaxDepth", "lichessToken"];
+  "explorerMaxDepth", "lichessToken", "shadowLichessOdds"];
 
 function loadSettings() {
   let saved;
@@ -1658,15 +1672,15 @@ function drawMoveAnnotation(move) {
   const moveSize = Math.max(9, sq * 0.17), evalSize = Math.max(8, sq * 0.13);
   const pad = Math.max(2, sq * 0.035), gap = sq * 0.01, border = Math.max(1, sq * 0.014);
   const evalText = move.score ? formatScore(move.score) : "";
+  const shareText = annotationShare(move);
+  const lines = [evalText, shareText].filter(Boolean);
   ctx.save();
   ctx.font = `700 ${moveSize}px ${family}`;
   let width = ctx.measureText(move.san).width;
-  if (evalText) {
-    ctx.font = `600 ${evalSize}px ${family}`;
-    width = Math.max(width, ctx.measureText(evalText).width);
-  }
+  ctx.font = `600 ${evalSize}px ${family}`;
+  for (const text of lines) width = Math.max(width, ctx.measureText(text).width);
   const boxX = x + sq * 0.04, boxY = y + sq * 0.04;
-  const boxW = width + pad * 2, boxH = moveSize + (evalText ? gap + evalSize : 0) + pad * 2;
+  const boxW = width + pad * 2, boxH = moveSize + lines.length * (gap + evalSize) + pad * 2;
   ctx.beginPath();
   ctx.roundRect(boxX, boxY, boxW, boxH, Math.min(boxH / 2, sq * 0.06));
   ctx.fillStyle = background;
@@ -1679,11 +1693,19 @@ function drawMoveAnnotation(move) {
   ctx.textBaseline = "top";
   ctx.font = `700 ${moveSize}px ${family}`;
   ctx.fillText(move.san, boxX + pad, boxY + pad);
-  if (evalText) {
-    ctx.font = `600 ${evalSize}px ${family}`;
-    ctx.fillText(evalText, boxX + pad, boxY + pad + moveSize + gap);
-  }
+  ctx.font = `600 ${evalSize}px ${family}`;
+  lines.forEach((text, i) => ctx.fillText(text, boxX + pad, boxY + pad + moveSize + gap + i * (gap + evalSize)));
   ctx.restore();
+}
+
+/**
+ * Shadow, with "Show move probability" on: how often Lichess players chose this move ("34%"), for
+ * the third line of its label. "" unless Lichess has games for the position.
+ */
+function annotationShare(move) {
+  if (mode !== "shadow" || !ui.shadowLichessOdds.checked) return "";
+  const stats = lichessStats.get(game.fen());
+  return stats?.total ? formatShare(stats, move.san) : "";
 }
 
 function animateComputerMove(move) {
@@ -2124,6 +2146,7 @@ function afterPositionChange() {
     return;
   }
   if (mode === "shadow") {
+    if (lichessQueriesWanted()) requestLichessStats(game.fen());
     setStatus(`${shadowManual ? "Position after your moves" : "Shadow position"} — ${game.turn() === "w" ? "White" : "Black"} to move.`);
     return;
   }
@@ -2617,7 +2640,17 @@ function explorerProbability(line) {
   const stats = lichessStats.get(explorerFen);
   if (!stats) return lichessFailed.has(explorerFen) || !lichessToken() ? "?" : "-";
   if (!stats.total) return "n/a";
-  const share = (stats.games.get(line.move.san) ?? 0) / stats.total * 100;
+  return formatShare(stats, line.move.san);
+}
+
+/** Whether Lichess should be asked about positions now: in Explorer, or in Shadow when turned on. */
+function lichessQueriesWanted() {
+  return mode === "explore" || (mode === "shadow" && ui.shadowLichessOdds.checked);
+}
+
+/** How often a move was played in stats (with games): "34%", "2.5%", "<0.1%" or "0%". */
+function formatShare(stats, san) {
+  const share = (stats.games.get(san) ?? 0) / stats.total * 100;
   if (share === 0) return "0%";
   if (share < 0.1) return "<0.1%";
   return share < 10 ? `${share.toFixed(1)}%` : `${Math.round(share)}%`;
@@ -2661,7 +2694,7 @@ function refreshExplorerProbabilities() {
 function pumpLichess() {
   if (lichessBusy || lichessTimer !== null || lichessWanted === null) return;
   const fen = lichessWanted;
-  if (mode !== "explore" || lichessStats.has(fen) || lichessFailed.has(fen) || !lichessToken()) {
+  if (!lichessQueriesWanted() || lichessStats.has(fen) || lichessFailed.has(fen) || !lichessToken()) {
     lichessWanted = null;
     if (fen === explorerFen) refreshExplorerProbabilities();
     return;
@@ -2691,6 +2724,7 @@ function pumpLichess() {
     .finally(() => {
       lichessBusy = false;
       if (mode === "explore" && fen === explorerFen) refreshExplorerProbabilities();
+      if (mode === "shadow" && fen === game.fen()) redraw();  // the move labels gain their share
       pumpLichess();
     });
 }

@@ -36,7 +36,9 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   orientation or turn, and adjust Shadow engine depth and time limits if needed. Moves made on the
   board (for either side) get suggestions for the side to move next; while the board shows your
   own moves it stops following the screen and its squares are lighter, until Restore (or undoing
-  back to the start) returns to the position on the screen. Screen sharing requires browser permission and HTTPS or localhost.
+  back to the start) returns to the position on the screen. With a Lichess token and "Show move probability in
+  Shadow move annotations" on, each suggested move's label gains a third line: how often Lichess
+  rapid players rated 1200–2000 chose that move (shown only when Lichess has games for the position) Screen sharing requires browser permission and HTTPS or localhost.
   Tick "Save captured FENs to a file" and choose a file to add each position to it as a line once
   its moves have been suggested and the board has stayed unchanged for 5 seconds; choosing an
   existing file replaces it (Edge and Chrome only).

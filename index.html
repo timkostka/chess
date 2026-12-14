@@ -245,9 +245,12 @@
             <label for="lichessToken">LiChess Token:</label>
             <input type="text" id="lichessToken" autocomplete="off" spellcheck="false" placeholder="lip_…">
           </div>
-          <p class="settings-note">Used in Explorer to show how often players rated 1200–2000 chose each
-            move in Lichess rapid games. Create a token with no permissions at
-            lichess.org/account/oauth/token. It is kept in this browser only.</p>
+          <label class="check"><input type="checkbox" id="shadowLichessOdds"> Show move probability in
+            Shadow move annotations</label>
+          <p class="settings-note">Used in Explorer, and in Shadow when ticked above, to show how often
+            players rated 1200–2000 chose each move in Lichess rapid games. In Shadow the share is a third
+            line in each move's label, so "Show suggested move annotation" must be on too. Create a token
+            with no permissions at lichess.org/account/oauth/token. It is kept in this browser only.</p>
         </fieldset>
 
         <fieldset class="card">
