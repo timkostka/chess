@@ -289,7 +289,8 @@ let lastBoardSearch = 0;
 let shadowVisionResult = null;
 const SHADOW_FRAME_MAX = 2560;     // longest side of the frames analysed
 const SHADOW_SEARCH_INTERVAL_MS = 1500;
-const SHADOW_STILL = 0.003;        // share of thumbnail pixels that may change between ticks while "still"
+const SHADOW_SAMPLE_INTERVAL_MS = 250;  // how often the shared screen is sampled
+const SHADOW_STILL = 0.001;        // share of thumbnail pixels that may change between ticks while "still"
 const SHADOW_CHANGED = 0.004;      // share that must differ from the last read for "the board changed"
 const shadowCaptureCanvas = document.createElement("canvas");
 const shadowCompareCanvas = document.createElement("canvas");
@@ -393,6 +394,7 @@ const ui = {
   shadowFen: $("shadowFen"),
   shadowSaveFens: $("shadowSaveFens"),
   shadowSaveStatus: $("shadowSaveStatus"),
+  shadowChange: $("shadowChange"),
   shadowBottomWhite: $("shadowBottomWhite"),
   shadowBottomBlack: $("shadowBottomBlack"),
   shadowTurnWhite: $("shadowTurnWhite"),
@@ -727,6 +729,7 @@ function stopWatching() {
   shadowStream = null;
   ui.captureVideo.srcObject = null;
   resetShadowTracking();
+  showShadowChange(undefined);
   ui.watchWindow.hidden = false;
   ui.stopWatching.hidden = true;
   setShadowState("idle", "Screen watching stopped.");
@@ -736,7 +739,7 @@ function stopWatching() {
 function startShadowCapture() {
   if (!shadowStream || mode !== "shadow") return;
   setStatus("Watching the shared screen. Looking for a chessboard…");
-  shadowCaptureTimer = setInterval(captureShadowFrame, 350);
+  shadowCaptureTimer = setInterval(captureShadowFrame, SHADOW_SAMPLE_INTERVAL_MS);
 }
 
 /**
@@ -761,8 +764,10 @@ function captureShadowFrame() {
   const context = shadowCaptureCanvas.getContext("2d", { willReadFrequently: true });
   context.drawImage(video, 0, 0, width, height);
   const thumb = shadowThumbnail(shadowBox);
-  const stable = previousShadowFrame && frameDifference(previousShadowFrame, thumb) < SHADOW_STILL;
+  const change = previousShadowFrame ? frameDifference(previousShadowFrame, thumb) : null;
+  const stable = change !== null && change < SHADOW_STILL;
   previousShadowFrame = thumb;
+  showShadowChange(change);
 
   if (shadowState !== "searching") {
     if (!processedShadowFrame || frameDifference(processedShadowFrame, thumb) <= SHADOW_CHANGED) return;
@@ -821,6 +826,22 @@ async function processShadowCapture(image) {
 }
 
 /** 96 × 96 thumbnail of the analysed frame: the board's box, or the whole frame. */
+/**
+ * The status line under the Shadow progress: how much of the watched area (the board, or the
+ * whole frame until a board is found) changed since the previous sample. null: no previous
+ * sample yet; undefined: not watching (hide the line).
+ */
+function showShadowChange(change) {
+  ui.shadowChange.hidden = change === undefined;
+  if (change === undefined) return;
+  const area = shadowBox ? "Board" : "Screen";
+  const percent = value => `${(value * 100).toFixed(2)}%`;
+  ui.shadowChange.textContent = change === null
+    ? `${area} change since last sample: —`
+    : `${area} change since last sample: ${percent(change)} · ` +
+      (change < SHADOW_STILL ? "still" : `moving (still below ${percent(SHADOW_STILL)})`);
+}
+
 function shadowThumbnail(box) {
   const source = shadowCaptureCanvas;
   const [sx, sy, sw, sh] = box ? [box.x, box.y, box.size, box.size] : [0, 0, source.width, source.height];

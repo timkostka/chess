@@ -516,6 +516,8 @@ kbd {
 .shadow-progress[data-state="suggested"] .shadow-state { color: var(--accent-hover); }
 .shadow-progress[data-state="error"] .shadow-state { color: #ff887d; }
 .shadow-conversion-status { margin: 0; color: var(--muted); font-size: 12px; }
+.shadow-change { margin: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.shadow-change[hidden] { display: none; }
 .shadow-save-status { margin: -4px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .shadow-save-status.error { color: #ff887d; }
 .shadow-fen {
