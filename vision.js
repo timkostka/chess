@@ -68,3 +68,52 @@ export function placementFen(grid, flipped) {
     return out + (empty || "");
   }).join("/");
 }
+
+/**
+ * The squares lit up as the last move: the squares (as displayed, [row, col] with row 0 at the
+ * top) whose background is yellower than the other squares of their colour. Sites mark the last
+ * move's two squares with a yellow tint (chess.com, this app) or a yellow-green one (Lichess).
+ * `image` is ImageData holding the board at `box` ({x, y, size}). The background of a square is
+ * sampled near its four corners, which pieces rarely cover; the median of the four keeps a
+ * coordinate label in one corner from counting.
+ */
+export function highlightedSquares(image, box) {
+  const { data, width, height } = image;
+  const step = box.size / 8;
+  const middle = values => {
+    const sorted = values.slice().sort((a, b) => a - b);
+    return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
+  };
+  const colours = [];
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const samples = [];
+      for (const [fx, fy] of [[0.07, 0.07], [0.93, 0.07], [0.07, 0.93], [0.93, 0.93]]) {
+        const px = Math.round(box.x + (col + fx) * step), py = Math.round(box.y + (row + fy) * step);
+        if (px < 0 || py < 0 || px >= width || py >= height) continue;
+        const j = (py * width + px) * 4;
+        samples.push([data[j], data[j + 1], data[j + 2]]);
+      }
+      if (!samples.length) return [];
+      colours.push({ row, col, rgb: [0, 1, 2].map(c => middle(samples.map(s => s[c]))) });
+    }
+  }
+  // How yellow a colour is: red and green above blue.
+  const yellowness = ([r, g, b]) => (r + g) / 2 - b;
+  const typical = [0, 1].map(parity => {
+    const own = colours.filter(s => (s.row + s.col) % 2 === parity);
+    return [0, 1, 2].map(c => middle(own.map(s => s.rgb[c])));
+  });
+  return colours.filter(({ row, col, rgb }) => {
+    const usual = typical[(row + col) % 2];
+    return yellowness(rgb) - yellowness(usual) >= 25 && isYellowHue(rgb);
+  }).map(({ row, col }) => [row, col]);
+}
+
+/** Whether a colour is a fairly saturated yellow or yellow-green (hue 40°–85°). */
+function isYellowHue([r, g, b]) {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  if (max === 0 || (max - min) / max < 0.25 || b === max) return false;
+  const hue = r === max ? 60 * ((g - b) / (max - min)) : 60 * (2 + (b - r) / (max - min));
+  return hue >= 40 && hue <= 85;
+}

@@ -812,6 +812,12 @@ async function processShadowCapture(image) {
     shadowBox = result.box;
     previousShadowFrame = processedShadowFrame = shadowThumbnail(shadowBox);
     drawShadowPreview(result.box);
+    result.lastMove = lastMoveFromHighlight(result);
+    if (result.lastMove) {
+      // The side that didn't make the highlighted move is to move. Set the choice in the panel,
+      // which can still be changed by hand for this board.
+      (result.lastMove.mover === "w" ? ui.shadowTurnBlack : ui.shadowTurnWhite).checked = true;
+    }
     shadowVisionResult = result;
     showShadowPosition(result);
   } catch (error) {
@@ -903,6 +909,28 @@ function castlingRights(placement) {
  * The position for what was read, with the bottom side and side to move chosen in the panel:
  * {fen, turn, bottom, note}, or {fen, error} when it is not a legal position.
  */
+/**
+ * The last move as the board shows it: when exactly two squares have the last-move highlight and
+ * the pieces on them are all one colour, {mover, squares}: the side that moved and the two squares
+ * as displayed ([row, col]). Otherwise null. The board is still in shadowCaptureCanvas, which keeps
+ * the frame until the reading finishes.
+ */
+function lastMoveFromHighlight(result) {
+  const { x, y, size } = result.box;
+  const box = { x: Math.round(x), y: Math.round(y), size: Math.round(size) };
+  const context = shadowCaptureCanvas.getContext("2d", { willReadFrequently: true });
+  const image = context.getImageData(box.x, box.y, box.size, box.size);
+  const squares = vision.highlightedSquares(image, { x: 0, y: 0, size: box.size });
+  if (squares.length !== 2) return null;
+  const colours = new Set(squares.map(([row, col]) => result.grid[row][col]).filter(Boolean).map(code => code[0]));
+  return colours.size === 1 ? { mover: [...colours][0], squares } : null;
+}
+
+/** The name of a square as displayed ([row, col], row 0 at the top), e.g. "e4". */
+function displayedSquareName([row, col], bottom) {
+  return bottom === "w" ? "abcdefgh"[col] + (8 - row) : "hgfedcba"[col] + (row + 1);
+}
+
 function shadowPosition(result) {
   const bottom = ui.shadowBottomBlack.checked ? "b" : "w";
   let turn = ui.shadowTurnBlack.checked ? "b" : "w";
@@ -914,6 +942,10 @@ function shadowPosition(result) {
   // in check is the side to move.
   const other = turn === "w" ? "b" : "w";
   let note = "";
+  if (result.lastMove && result.lastMove.mover !== turn) {
+    const [a, b] = result.lastMove.squares.map(square => displayedSquareName(square, bottom));
+    note = `Last move highlighted (${a}, ${b}): ${turn === "w" ? "White" : "Black"} to move.`;
+  }
   if (sideNotToMoveInCheck(fenFor(turn))) {
     if (sideNotToMoveInCheck(fenFor(other))) return { fen: fenFor(turn), error: "both kings are in check" };
     turn = other;

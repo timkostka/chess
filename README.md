@@ -31,8 +31,9 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   random game from the 10 built-in ones (`training-games.js`)
 - Shadow mode watches a shared window or screen, finds the chessboard in it automatically, reads
   the position locally once the board is still, and shows Stockfish suggestions. White on bottom
-  and White to move are the defaults; choose another orientation or turn, and adjust Shadow engine
-  depth and time limits if needed. Screen sharing requires browser permission and HTTPS or localhost.
+  and White to move are the defaults; when the board highlights the last move (two yellow
+  squares), the side to move is set from the colour of the piece that moved. Choose another
+  orientation or turn, and adjust Shadow engine depth and time limits if needed. Screen sharing requires browser permission and HTTPS or localhost.
   Tick "Save captured FENs to a file" and choose a file to add each position to it as a line once
   its moves have been suggested and the board has stayed unchanged for 5 seconds; choosing an
   existing file replaces it (Edge and Chrome only).
