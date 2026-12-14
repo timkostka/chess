@@ -435,7 +435,7 @@ kbd {
 .mode-panel { display: flex; flex-direction: column; gap: 10px; }
 .mode-panel[hidden] { display: none; }
 #playOptions { display: flex; flex-direction: column; gap: 10px; }
-#playOptions[hidden], #shadowOptions[hidden], #stopWatching[hidden] { display: none; }
+#playOptions[hidden], #shadowOptions[hidden], #stopWatching[hidden], #shadowRestore[hidden] { display: none; }
 .shadow-selector-row {
   display: flex;
   justify-content: space-between;

@@ -109,6 +109,8 @@
           <legend>Shadow</legend>
           <button type="button" class="primary" id="watchWindow">Watch window</button>
           <button type="button" id="stopWatching" hidden>Stop watching</button>
+          <button type="button" class="primary" id="shadowRestore" hidden
+            title="Go back to the position read from the screen and resume following it">Restore</button>
           <div class="shadow-progress" id="shadowProgress" data-state="idle">
             <ol class="shadow-steps" id="shadowSteps" aria-hidden="true">
               <li title="Searching for board"></li>
@@ -173,6 +175,8 @@
             Share a window or screen that shows a chessboard; the board is found automatically.
             Recognition runs on-device. When the last move is highlighted on the board, the side to
             move is set from it; otherwise set the bottom side and next turn manually if needed.
+            You can also make moves on the board to explore: the screen is then no longer followed
+            (the squares turn lighter) until you press Restore.
           </p>
         </fieldset>
       </div>

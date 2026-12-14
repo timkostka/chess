@@ -287,6 +287,8 @@ let searchedShadowFrame = null;    // thumbnail of the last whole frame searched
 let shadowProcessing = false;
 let lastBoardSearch = 0;
 let shadowVisionResult = null;
+let shadowManual = false;          // moves were made on the board: it no longer follows the screen
+const SHADOW_MANUAL_LIGHTEN = 0.3; // squares are this much lighter while shadowManual
 const SHADOW_FRAME_MAX = 2560;     // longest side of the frames analysed
 const SHADOW_SEARCH_INTERVAL_MS = 1500;
 const SHADOW_SAMPLE_INTERVAL_MS = 250;  // how often the shared screen is sampled
@@ -395,6 +397,7 @@ const ui = {
   shadowSaveFens: $("shadowSaveFens"),
   shadowSaveStatus: $("shadowSaveStatus"),
   shadowChange: $("shadowChange"),
+  shadowRestore: $("shadowRestore"),
   shadowBottomWhite: $("shadowBottomWhite"),
   shadowBottomBlack: $("shadowBottomBlack"),
   shadowTurnWhite: $("shadowTurnWhite"),
@@ -507,6 +510,7 @@ function buildUi() {
   });
   ui.watchWindow.onclick = chooseWatchWindow;
   ui.stopWatching.onclick = stopWatching;
+  ui.shadowRestore.onclick = restoreShadowPosition;
   ui.shadowSaveFens.onchange = onShadowSaveFens;
   for (const input of [ui.shadowBottomWhite, ui.shadowBottomBlack, ui.shadowTurnWhite, ui.shadowTurnBlack]) {
     input.onchange = applyShadowOptions;
@@ -695,6 +699,7 @@ async function chooseWatchWindow() {
     ui.captureVideo.srcObject = stream;
     await ui.captureVideo.play();
     resetShadowTracking();
+    setShadowManual(false);
     shadowVisionResult = null;
     shadowNotes = "";
     ui.shadowFen.textContent = "—";
@@ -768,6 +773,7 @@ function captureShadowFrame() {
   const stable = change !== null && change < SHADOW_STILL;
   previousShadowFrame = thumb;
   showShadowChange(change);
+  if (shadowManual) return;  // the board shows the user's own moves: don't follow the screen
 
   if (shadowState !== "searching") {
     if (!processedShadowFrame || frameDifference(processedShadowFrame, thumb) <= SHADOW_CHANGED) return;
@@ -819,7 +825,7 @@ async function processShadowCapture(image) {
       (result.lastMove.mover === "w" ? ui.shadowTurnBlack : ui.shadowTurnWhite).checked = true;
     }
     shadowVisionResult = result;
-    showShadowPosition(result);
+    if (!shadowManual) showShadowPosition(result);  // else kept for Restore
   } catch (error) {
     if (shadowStream !== stream || mode !== "shadow") return;
     previousShadowFrame = processedShadowFrame = shadowThumbnail(shadowBox);
@@ -889,7 +895,37 @@ function frameDifference(previous, current) {
 }
 
 function applyShadowOptions() {
+  if (shadowManual) {
+    // The board holds the user's moves; only turn it to the side chosen for the bottom.
+    flipped = ui.shadowBottomBlack.checked;
+    redraw();
+    updateMaterialDisplay();
+    return;
+  }
   if (shadowVisionResult) showShadowPosition(shadowVisionResult);
+}
+
+/**
+ * Enter or leave the state where the board shows moves made on it rather than the watched
+ * screen: screen updates are paused, the squares are lighter, and Restore is offered.
+ */
+function setShadowManual(on) {
+  if (shadowManual === on) return;
+  shadowManual = on;
+  ui.shadowRestore.hidden = !on;
+  shadowNotes = on ? "Showing your moves; the screen is not being followed. Restore goes back to it." : "";
+  redraw();
+}
+
+/** Restore: back to the position last read from the screen, and follow the screen again. */
+function restoreShadowPosition() {
+  if (mode !== "shadow") return;
+  setShadowManual(false);
+  if (!shadowVisionResult) {
+    newGame(START_FEN);
+    return;
+  }
+  showShadowPosition(shadowVisionResult, true);
 }
 
 /**
@@ -954,7 +990,8 @@ function shadowPosition(result) {
   return { fen: fenFor(turn), turn, bottom, note };
 }
 
-function showShadowPosition(result) {
+/** Show a position read from the screen (`reload`: even if the board already has that FEN). */
+function showShadowPosition(result, reload = false) {
   const position = shadowPosition(result);
   ui.shadowFen.textContent = position.fen;
   if (position.error) {
@@ -969,7 +1006,7 @@ function showShadowPosition(result) {
   try {
     userColor = position.turn;
     flipped = position.bottom === "b";
-    if (game.fen() !== position.fen) {
+    if (reload || game.fen() !== position.fen) {
       gen++;
       thinking = false;
       opponent.stop();
@@ -1006,7 +1043,7 @@ let fenSaveTimer = null;
 
 /** Called on every Shadow state change, before it happens: time how long one position stays suggested. */
 function trackSuggestedPosition(next) {
-  const fen = next === "suggested" ? game.fen() : null;
+  const fen = next === "suggested" && !shadowManual ? game.fen() : null;  // only positions read from the screen
   if (fen && shadowState === "suggested" && fen === suggestedFen) return;  // still the same stretch
   clearTimeout(fenSaveTimer);
   fenSaveTimer = null;
@@ -1195,7 +1232,14 @@ function setStatus(text) {
 }
 
 function colors() {
-  return THEMES[ui.theme.value] || THEMES.Green;
+  const theme = THEMES[ui.theme.value] || THEMES.Green;
+  return mode === "shadow" && shadowManual ? theme.map(colour => lighten(colour, SHADOW_MANUAL_LIGHTEN)) : theme;
+}
+
+/** "#rrggbb" moved `amount` (0..1) of the way towards white. */
+function lighten(hex, amount) {
+  const channels = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  return "#" + channels.map(c => Math.round(c + (255 - c) * amount).toString(16).padStart(2, "0")).join("");
 }
 
 function loadPieceImages() {
@@ -1754,12 +1798,12 @@ function updateMoveList() {
 // ------------------------------------------------------------ user input
 
 function userCanMove() {
-  return mode !== "shadow" && mode !== "train" && !thinking && !computerMoveAnimation && !promoCancel && !puzzleFinished &&
+  return mode !== "train" && !thinking && !computerMoveAnimation && !promoCancel && !puzzleFinished &&
     game.turn() === userColor && !game.isGameOver();
 }
 
 function canQueuePremove() {
-  return mode !== "train" && !puzzleFinished && !game.isGameOver() &&
+  return mode !== "train" && mode !== "shadow" && !puzzleFinished && !game.isGameOver() &&
     (game.turn() !== userColor || computerMoveAnimation !== null);
 }
 
@@ -1936,7 +1980,8 @@ async function tryMove(from, to, held = null) {
   rightDrag = null;
   computerMoveAnimation = null;
   const move = game.move({ from, to, promotion });
-  if (mode === "explore") {
+  if (mode === "shadow" && !shadowManual) setShadowManual(true);
+  if (mode === "explore" || mode === "shadow") {
     // the other side moves next, so nothing stays picked up
   } else if (held?.drag) {
     selected = held.selected;
@@ -2030,6 +2075,7 @@ function startGame(fen) {
     userColor = game.turn();
     flipped = false;
   }
+  setShadowManual(false);
   if (mode === "explore") {
     userColor = game.turn();  // the user moves for both sides
     flipped = wasFlipped;
@@ -2049,7 +2095,7 @@ function startGame(fen) {
 }
 
 function afterPositionChange() {
-  if (mode === "explore") userColor = game.turn();
+  if (mode === "explore" || mode === "shadow") userColor = game.turn();
   redraw();
   updateMaterialDisplay();
   updateMoveList();
@@ -2065,7 +2111,7 @@ function afterPositionChange() {
     return;
   }
   if (mode === "shadow") {
-    setStatus(`Shadow position — ${game.turn() === "w" ? "White" : "Black"} to move.`);
+    setStatus(`${shadowManual ? "Position after your moves" : "Shadow position"} — ${game.turn() === "w" ? "White" : "Black"} to move.`);
     return;
   }
   if (mode === "explore") {
@@ -2102,7 +2148,11 @@ function undo() {
   thinking = false;
   opponent.stop();
   game.undo();
-  if (mode !== "explore") while (game.history().length && game.turn() !== userColor) game.undo();
+  if (mode === "shadow" && !game.history().length) {
+    restoreShadowPosition();  // back at the position read from the screen
+    return;
+  }
+  if (mode !== "explore" && mode !== "shadow") while (game.history().length && game.turn() !== userColor) game.undo();
   selected = null;
   setStatus("Move taken back.");
   afterPositionChange();
