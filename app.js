@@ -827,6 +827,10 @@ async function processShadowCapture(image) {
     shadowBox = result.box;
     previousShadowFrame = processedShadowFrame = shadowThumbnail(shadowBox);
     drawShadowPreview(result.box);
+    // A new board read (after step 1, searching): work out which side is on the bottom. The choice
+    // can still be changed by hand for this board.
+    const bottom = bottomSideFromPieces(result.grid);
+    if (bottom) (bottom === "w" ? ui.shadowBottomWhite : ui.shadowBottomBlack).checked = true;
     result.lastMove = lastMoveFromHighlight(result);
     result.startPosition = !result.lastMove &&
       vision.placementFen(result.grid, ui.shadowBottomBlack.checked) === START_FEN.split(" ")[0];
@@ -973,6 +977,28 @@ function lastMoveFromHighlight(result) {
   if (squares.length !== 2) return null;
   const colours = new Set(squares.map(([row, col]) => result.grid[row][col]).filter(Boolean).map(code => code[0]));
   return colours.size === 1 ? { mover: [...colours][0], squares } : null;
+}
+
+/** Weights for bottomSideFromPieces: the king and pawns say most about which side a player sits on. */
+const ORIENTATION_WEIGHTS = { k: 10, p: 3, q: 1, r: 1, b: 1, n: 1 };
+
+/**
+ * Which side is on the bottom of a board as displayed (grid row 0 at the top), from where the pieces
+ * stand: each side's weighted average rank as displayed (1 at the bottom, 8 at the top); the side
+ * whose pieces sit higher is on top. "w", "b", or null when it can't tell (a side missing, or a tie).
+ */
+function bottomSideFromPieces(grid) {
+  const sum = { w: 0, b: 0 }, weight = { w: 0, b: 0 };
+  grid.forEach((cells, row) => cells.forEach(code => {
+    if (!code) return;
+    const w = ORIENTATION_WEIGHTS[code[1].toLowerCase()] ?? 1;
+    sum[code[0]] += w * (8 - row);
+    weight[code[0]] += w;
+  }));
+  if (!weight.w || !weight.b) return null;
+  const white = sum.w / weight.w, black = sum.b / weight.b;
+  if (white === black) return null;
+  return white > black ? "b" : "w";  // White higher up: White is on top, Black on the bottom
 }
 
 /** The name of a square as displayed ([row, col], row 0 at the top), e.g. "e4". */

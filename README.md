@@ -30,9 +30,10 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   and when the game ends you get how long each move took to type. Load your own PGN or pick a
   random game from the 10 built-in ones (`training-games.js`)
 - Shadow mode watches a shared window or screen, finds the chessboard in it automatically, reads
-  the position locally once the board is still, and shows Stockfish suggestions. White on bottom
-  and White to move are the defaults; when the board highlights the last move (two yellow
-  squares), the side to move is set from the colour of the piece that moved. Choose another
+  the position locally once the board is still, and shows Stockfish suggestions. Each time a board
+  is read, the side on the bottom is worked out from where the pieces stand (the side whose pieces,
+  weighted towards the king and pawns, sit higher up is on top). When the board highlights the
+  last move (two yellow squares), the side to move is set from the colour of the piece that moved. Choose another
   orientation or turn, and adjust Shadow engine depth and time limits if needed. Moves made on the
   board (for either side) get suggestions for the side to move next; while the board shows your
   own moves it stops following the screen and its squares are lighter, until Restore (or undoing
