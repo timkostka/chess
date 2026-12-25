@@ -1783,15 +1783,33 @@ function redraw() {
 
 /**
  * A suggested-move arrow: {from, to, color} for drawArrow, plus what its annotation shows: the
- * move in SAN, the side moving, and the evaluation after it (White's point of view, or null).
+ * move in SAN, the side moving, the evaluation after it (White's point of view, or null), and
+ * `gap`, how many centipawns worse than the best move it is (null when not known).
  */
-function suggestionArrow(move, whiteScore, gap) {
-  return { from: move.from, to: move.to, color: suggestedArrowColor(gap), san: move.san, side: move.color, score: whiteScore };
+function suggestionArrow(move, whiteScore, gap, colorGap = gap) {
+  return {
+    from: move.from, to: move.to, color: suggestedArrowColor(colorGap), san: move.san, side: move.color,
+    score: whiteScore, gap: whiteScore ? gap : null,
+  };
+}
+
+/**
+ * The second line of a suggested move's label. In Shadow: "best" for the best move, and for the
+ * others how much worse they are than it ("-0.01" for a centipawn); where a mate is involved, the
+ * move's own evaluation ("+M3"). Elsewhere the evaluation ("+0.35"). "" when not known.
+ */
+function annotationEval(move) {
+  if (!move.score) return "";
+  if (mode !== "shadow" || move.gap === null || move.gap === undefined) return formatScore(move.score);
+  if (move.gap === 0) return "best";
+  // A mate on either side makes the centipawn gap meaningless: show the evaluation instead.
+  if (move.score.type === "mate" || move.gap >= 10000) return formatScore(move.score);
+  return `-${(move.gap / 100).toFixed(2)}`;
 }
 
 /**
  * Label a suggested move on its target square: a rounded box in the top-left corner with the move
- * (e.g. "Nf3") and the evaluation under it. White's moves are black on white, Black's white on black.
+ * (e.g. "Nf3") and annotationEval under it. White's moves are black on white, Black's white on black.
  */
 function drawMoveAnnotation(move) {
   if (!move.san) return;
@@ -1802,7 +1820,7 @@ function drawMoveAnnotation(move) {
   const family = '"Segoe UI", system-ui, "DejaVu Sans", sans-serif';
   const moveSize = Math.max(9, sq * 0.17), evalSize = Math.max(8, sq * 0.13);
   const pad = Math.max(2, sq * 0.035), gap = sq * 0.01, border = Math.max(1, sq * 0.014);
-  const evalText = move.score ? formatScore(move.score) : "";
+  const evalText = annotationEval(move);
   const shareText = annotationShare(move);
   const lines = [evalText, shareText].filter(Boolean);
   ctx.save();
@@ -1866,8 +1884,8 @@ function displayedSuggestions() {
     const move = legal.find(candidate => candidate.san === san);
     if (!move || shown.has(`${move.from}-${move.to}`)) continue;
     shown.add(`${move.from}-${move.to}`);
-    const score = evaluated.find(arrow => arrow.san === san)?.score ?? null;
-    arrows.push(suggestionArrow(move, score, SUGGESTED_MOVE_CUTOFF));
+    const known = evaluated.find(arrow => arrow.san === san);
+    arrows.push(suggestionArrow(move, known?.score ?? null, known?.gap ?? null, SUGGESTED_MOVE_CUTOFF));
   }
   return arrows.map(arrow => ({
     ...arrow,
