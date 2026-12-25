@@ -33,7 +33,8 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   searches the current frame right away, and again a second after each search that finds none),
   reads the position locally, and shows Stockfish suggestions. When the board changes, it is
   re-read in the same place once it is still, without searching the screen again; only if the
-  board is no longer there is the screen searched. Each time a board is found by searching, the
+  board is no longer there is the screen searched. The screen is sampled every 250 ms, and every
+  80 ms while a changed board settles (both can be set in Settings). Each time a board is found by searching, the
   side on the bottom is worked out from where the pieces stand (the side whose pieces, weighted
   towards the king and pawns, sit higher up is on top). The light and dark square
   colours are read from the frame, and when exactly two squares are tinted with the same colour

@@ -286,6 +286,7 @@ let trainFinished = false;
 let lastTrainingPgn = null;
 let shadowStream = null;
 let shadowCaptureTimer = null;
+let shadowSettling = false;        // a changed board is waiting to hold still: sample faster
 let shadowBox = null;              // the board in the frame, {x, y, size} in frame pixels
 let previousShadowFrame = null;    // thumbnail of the watched area at the last tick
 let processedShadowFrame = null;   // thumbnail of the board as last read
@@ -299,7 +300,6 @@ let shadowManual = false;          // moves were made on the board: it no longer
 const SHADOW_MANUAL_LIGHTEN = 0.3; // squares are this much lighter while shadowManual
 const SHADOW_FRAME_MAX = 2560;     // longest side of the frames analysed
 const SHADOW_SEARCH_INTERVAL_MS = 1000;  // wait after a search that found no board
-const SHADOW_SAMPLE_INTERVAL_MS = 250;  // how often the shared screen is sampled
 const SHADOW_STILL = 0.001;        // share of thumbnail pixels that may change between ticks while "still"
 const SHADOW_CHANGED = 0.004;      // share that must differ from the last read for "the board changed"
 const shadowCaptureCanvas = document.createElement("canvas");
@@ -412,6 +412,8 @@ const ui = {
   shadowTurnBlack: $("shadowTurnBlack"),
   shadowDepth: $("shadowDepth"),
   shadowThinkTime: $("shadowThinkTime"),
+  shadowSampleMs: $("shadowSampleMs"),
+  shadowSettleMs: $("shadowSettleMs"),
   captureVideo: $("captureVideo"),
 };
 const ctx = ui.canvas.getContext("2d");
@@ -749,8 +751,9 @@ function resetShadowTracking() {
 }
 
 function stopWatching() {
-  if (shadowCaptureTimer !== null) clearInterval(shadowCaptureTimer);
+  if (shadowCaptureTimer !== null) clearTimeout(shadowCaptureTimer);
   shadowCaptureTimer = null;
+  shadowSettling = false;
   shadowStream?.getTracks().forEach(track => track.stop());
   shadowStream = null;
   ui.captureVideo.srcObject = null;
@@ -764,7 +767,24 @@ function stopWatching() {
 function startShadowCapture() {
   if (!shadowStream || mode !== "shadow") return;
   setStatus("Watching the shared screen. Looking for a chessboard…");
-  shadowCaptureTimer = setInterval(captureShadowFrame, SHADOW_SAMPLE_INTERVAL_MS);
+  scheduleShadowCapture();
+}
+
+/**
+ * Sample the shared screen again after the interval set in Settings: "Screen sample interval",
+ * or the shorter "While settling" one while a changed board is waiting to hold still.
+ */
+function scheduleShadowCapture() {
+  const interval = input => {
+    const value = Number(input.value);
+    return Number.isFinite(value) ? Math.min(2000, Math.max(20, value)) : Number(input.defaultValue);
+  };
+  shadowCaptureTimer = setTimeout(() => {
+    shadowCaptureTimer = null;
+    if (!shadowStream || mode !== "shadow") return;
+    captureShadowFrame();
+    scheduleShadowCapture();
+  }, interval(shadowSettling ? ui.shadowSettleMs : ui.shadowSampleMs));
 }
 
 /**
@@ -794,6 +814,7 @@ function captureShadowFrame() {
   const change = previousShadowFrame ? frameDifference(previousShadowFrame, thumb) : null;
   const stable = change !== null && change < SHADOW_STILL;
   previousShadowFrame = thumb;
+  shadowSettling = false;
   if (shadowManual) return;  // the board shows the user's own moves: don't follow the screen
 
   if (!shadowBox) {
@@ -810,6 +831,7 @@ function captureShadowFrame() {
   }
   if (!stable) {
     setShadowState("detecting", "Waiting for the board to settle…");
+    shadowSettling = true;
     return;
   }
   processShadowCapture(context.getImageData(0, 0, width, height));
@@ -1430,7 +1452,7 @@ function onShowEval() {
 const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime",
   "alwaysPromoteToQueen", "endPuzzlesEarly", "showEval", "showMoves",
   "showSuggestedMoves", "showSuggestedAnnotations", "pieceSet", "theme", "shadowDepth", "shadowThinkTime", "explorerTime",
-  "explorerMaxDepth", "lichessToken", "shadowLichessOdds"];
+  "explorerMaxDepth", "lichessToken", "shadowLichessOdds", "shadowSampleMs", "shadowSettleMs"];
 
 function loadSettings() {
   let saved;

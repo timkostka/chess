@@ -230,6 +230,14 @@
             </select>
           </div>
           <p class="settings-note">Stockfish stops at whichever limit comes first.</p>
+          <div class="grid2">
+            <label for="shadowSampleMs">Screen sample interval (ms):</label>
+            <input type="number" id="shadowSampleMs" min="20" max="2000" step="10" value="250">
+            <label for="shadowSettleMs">While settling (ms):</label>
+            <input type="number" id="shadowSettleMs" min="20" max="2000" step="10" value="80">
+          </div>
+          <p class="settings-note">How often the shared screen is checked for changes, and how often
+            while a changed board is waiting to hold still before it is read.</p>
           <label class="check"><input type="checkbox" id="shadowSaveFens"> Save captured FENs to a file</label>
           <p class="shadow-save-status" id="shadowSaveStatus" hidden></p>
         </fieldset>
