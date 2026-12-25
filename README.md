@@ -39,9 +39,10 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   colours are read from the frame, and when exactly two squares are tinted with the same colour
   overlay (the site's last-move highlight, in any colour), the side to move is set from the colour
   of the piece that moved. The panel's "Colors" line shows the light, dark and last-move colours
-  found (a red ✕ for any that weren't; point at a swatch for its hex value). Choose another orientation or turn, and
-  adjust Shadow engine depth and time limits if needed. Moves made on the board (for either side)
-  get suggestions for the side to move next; while the board shows your own moves it stops
+  found (a red ✕ for any that weren't; point at a swatch for its hex value). Choose another
+  orientation or turn, and adjust the Shadow engine depth and time limits in Settings if needed.
+  Moves made on the board (for either side) get suggestions for the side to move next; while the
+  board shows your own moves it stops
   following the screen and its squares are lighter, until Restore (or undoing back to the start)
   returns to the position on the screen. With a Lichess token and "Show move probability in
   Shadow move annotations" on, each suggested move's label gains a third line: how often Lichess
