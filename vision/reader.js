@@ -44,8 +44,12 @@ export function readBoard(model, image, box, cache = new Map()) {
   return { grid, confidence };
 }
 
-/** How far into a square (share of its side) plainSquare starts looking: clear of coordinates. */
-const PLAIN_INSET = 0.2;
+/**
+ * How far into a square (share of its side) plainSquare starts looking, across and down: a band
+ * through the middle, clear of coordinates, which every piece crosses.
+ */
+const PLAIN_INSET_X = 0.2;
+const PLAIN_INSET_Y = 0.45;
 /** How far a pixel of a plain square may be from the square's average, in each channel. */
 const PLAIN_TOLERANCE = 12;
 
@@ -57,11 +61,11 @@ const PLAIN_TOLERANCE = 12;
  */
 function plainSquare(image, x0, y0, step) {
   const { data, width, height } = image;
-  const left = Math.max(0, Math.ceil(x0 + step * PLAIN_INSET));
-  const right = Math.min(width, Math.floor(x0 + step * (1 - PLAIN_INSET)));
-  const top = Math.max(0, Math.ceil(y0 + step * PLAIN_INSET));
-  const bottom = Math.min(height, Math.floor(y0 + step * (1 - PLAIN_INSET)));
-  if (right - left < 4 || bottom - top < 4) return false;
+  const left = Math.max(0, Math.ceil(x0 + step * PLAIN_INSET_X));
+  const right = Math.min(width, Math.floor(x0 + step * (1 - PLAIN_INSET_X)));
+  const top = Math.max(0, Math.ceil(y0 + step * PLAIN_INSET_Y));
+  const bottom = Math.min(height, Math.floor(y0 + step * (1 - PLAIN_INSET_Y)));
+  if (right - left < 4 || bottom - top < 2) return false;
   const first = (top * width + left) * 4;
   const r = data[first], g = data[first + 1], b = data[first + 2];
   // Pixels within 2 × tolerance of the first pixel's colour; then within tolerance of their average.
