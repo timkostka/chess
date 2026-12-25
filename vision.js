@@ -4,7 +4,8 @@
 // 1. Find the board: vision/detect.js, a port of MilanWhite/ChessBoardDetection (Canny edges →
 //    horizontal and vertical lines → contours → the grid's squares → the board's box).
 // 2. Classify each of the 64 squares with the rookognition CNN (vision/rookognition.js, weights
-//    in vision/pieces.*), skipping squares that look the same as in an earlier frame.
+//    in vision/pieces.*), skipping squares that look the same as in an earlier frame and empty
+//    squares (one flat colour in the middle).
 
 let worker = null;
 let nextId = 1;
