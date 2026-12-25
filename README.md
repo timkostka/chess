@@ -50,9 +50,9 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   position). The most popular moves (together 90% of the games) are then shown too, even when
   the engine doesn't suggest them, and each arrow gets a black outline as thick as the move is
   popular (up to 0.05 of a square for a move everyone plays). Screen sharing requires browser permission and HTTPS or localhost.
-  Tick "Save captured FENs to a file" and choose a file to add each position to it as a line once
-  its moves have been suggested and the board has stayed unchanged for 5 seconds; choosing an
-  existing file replaces it (Edge and Chrome only).
+  Tick "Save captured FENs to a file" in Settings and choose a file to add each position to it as
+  a line once its moves have been suggested and the board has stayed unchanged for 5 seconds;
+  choosing an existing file replaces it (Edge and Chrome only).
 - Appearance: 8 piece sets (default "neo", see [pieces/README.md](pieces/README.md)) plus Unicode,
   and 4 board colours (default chess.com-style green)
 - Settings (training options, Stockfish strength, engine and appearance) are in the Settings
