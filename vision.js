@@ -142,12 +142,14 @@ function clampByte(value) {
  * tie. The light (dark) square colour is the most common background of the light (dark) squares,
  * when at least 24 of the 32 share it. Squares whose background is neither are compared: the overlay
  * colour turning each one's square colour into its background is worked out, and when exactly two
- * squares share an overlay, and no other square has it, those are the last move.
+ * squares share an overlay, and no other square has it, those are the last move. With `grid`
+ * (the pieces read, as displayed: grid[row][col] a code like "wN", or empty), only pairs with a
+ * piece on exactly one of the two squares count: a move leaves its first square empty.
  *
  * Returns {light, dark, highlight, lastMove}: light and dark as [r, g, b] or null; highlight as
  * {rgb, alpha} or null; lastMove as the two squares or null.
  */
-export function squareColours(image, box) {
+export function squareColours(image, box, grid = null) {
   const { data, width, height } = image;
   const step = box.size / 8;
   const inset = 0.05;
@@ -185,7 +187,9 @@ export function squareColours(image, box) {
       groups.push({ squares: [square], bases: [base], results: [square.background] });
     }
   }
-  const pairs = groups.filter(g => g.squares.length === 2);
+  const occupied = ({ row, col }) => Boolean(grid[row][col]);
+  const pairs = groups.filter(g => g.squares.length === 2 &&
+    (!grid || g.squares.filter(occupied).length === 1));
   if (pairs.length !== 1) return none;
   const [pair] = pairs;
   return {

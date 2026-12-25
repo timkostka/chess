@@ -988,7 +988,7 @@ function readSquareColours(result) {
   const box = { x: Math.round(x), y: Math.round(y), size: Math.round(size) };
   const context = shadowCaptureCanvas.getContext("2d", { willReadFrequently: true });
   const image = context.getImageData(box.x, box.y, box.size, box.size);
-  return vision.squareColours(image, { x: 0, y: 0, size: box.size });
+  return vision.squareColours(image, { x: 0, y: 0, size: box.size }, result.grid);
 }
 
 /**
