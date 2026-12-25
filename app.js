@@ -642,10 +642,10 @@ function selectMode(nextMode) {
 const SHADOW_STATES = {
   idle: { label: "Not watching", step: -1, next: ["idle", "searching"] },
   searching: { label: "Searching for board", step: 0, next: ["searching", "detecting", "error", "idle"] },
-  detecting: { label: "Detecting pieces", step: 1, next: ["searching", "finding", "suggested", "error", "idle"] },
-  finding: { label: "Finding moves", step: 2, next: ["searching", "finding", "suggested", "error", "idle"] },
-  suggested: { label: "Moves suggested", step: 3, next: ["searching", "finding", "suggested", "error", "idle"] },
-  error: { label: "Problem", step: -1, next: ["searching", "finding", "suggested", "error", "idle"] },
+  detecting: { label: "Detecting pieces", step: 1, next: ["searching", "detecting", "finding", "suggested", "error", "idle"] },
+  finding: { label: "Finding moves", step: 2, next: ["searching", "detecting", "finding", "suggested", "error", "idle"] },
+  suggested: { label: "Moves suggested", step: 3, next: ["searching", "detecting", "finding", "suggested", "error", "idle"] },
+  error: { label: "Problem", step: -1, next: ["searching", "detecting", "finding", "suggested", "error", "idle"] },
 };
 const SHADOW_STEPS = ["searching", "detecting", "finding", "suggested"];
 let shadowState = "idle";
@@ -773,8 +773,8 @@ function startShadowCapture() {
  * Every tick, compare a thumbnail of the watched area (the board, or the whole frame until a
  * board is found) with the last one and with the one last read. Until a board is found, the
  * frame is searched for one right away, still or not (but not within a second of a search that
- * found none). Once found, a change from what was read puts Shadow back into "searching", and
- * once the board holds still, the frame is sent to be read.
+ * found none). Once found, a change from what was read puts Shadow back to "detecting" (the board
+ * is not searched for again), and once the board holds still, it is read where it was.
  */
 function captureShadowFrame() {
   const video = ui.captureVideo;
@@ -807,12 +807,12 @@ function captureShadowFrame() {
     processShadowCapture(context.getImageData(0, 0, width, height));
     return;
   }
-  if (shadowState !== "searching") {
+  if (shadowState !== "searching" && shadowState !== "detecting") {
     if (!processedShadowFrame || frameDifference(processedShadowFrame, thumb) <= SHADOW_CHANGED) return;
-    setShadowState("searching", "The board changed. Waiting for it to settle…");
+    setShadowState("detecting", "The board changed. Waiting for it to settle…");
   }
   if (!stable) {
-    setShadowState("searching", "Waiting for the board to settle…");
+    setShadowState("detecting", "Waiting for the board to settle…");
     return;
   }
   processShadowCapture(context.getImageData(0, 0, width, height));
@@ -822,16 +822,36 @@ async function processShadowCapture(image) {
   const stream = shadowStream;
   if (!stream || mode !== "shadow") return;
   shadowProcessing = true;
-  if (!shadowBox) {
-    setShadowState("searching", "Looking for a chessboard in the shared screen…");
-  } else {
-    setShadowState("searching", "Checking the board…");
-  }
+  const onProgress = () => {
+    if (shadowStream === stream) setShadowState("detecting", "Classifying the 64 squares…");
+  };
   try {
-    const result = await vision.analyzeFrame(image, shadowBox, () => {
-      if (shadowStream === stream) setShadowState("detecting", "Classifying the 64 squares…");
-    });
-    if (shadowStream !== stream || mode !== "shadow") return;
+    let result = null;
+    let searchNote = "Looking for a chessboard in the shared screen…";
+    if (shadowBox) {
+      // The board was read before: read it where it was, without searching the frame. Only if it
+      // isn't there any more (or its square colours can't be told apart) is the frame searched.
+      setShadowState("detecting", "Reading the board…");
+      result = await vision.analyzeFrame(image, shadowBox, onProgress);
+      if (shadowStream !== stream || mode !== "shadow") return;
+      if (!result.lost) {
+        result.colours = readSquareColours(result);
+        if (!result.colours.light || !result.colours.dark) result = { lost: true };
+      }
+      if (result.lost) {
+        shadowBox = null;
+        result = null;
+        searchNote = "The board isn't where it was. Looking for it again…";
+        // The canvas still holds this frame: the ticks wait while it is being read.
+        const { width, height } = shadowCaptureCanvas;
+        image = shadowCaptureCanvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, width, height);
+      }
+    }
+    if (!result) {
+      setShadowState("searching", searchNote);
+      result = await vision.analyzeFrame(image, null, onProgress);
+      if (shadowStream !== stream || mode !== "shadow") return;
+    }
     if (!result.box) {
       lastBoardSearch = performance.now();
       shadowBox = null;
@@ -845,11 +865,13 @@ async function processShadowCapture(image) {
     shadowBox = result.box;
     previousShadowFrame = processedShadowFrame = shadowThumbnail(shadowBox);
     drawShadowPreview(result.box);
-    // A new board read (after step 1, searching): work out which side is on the bottom. The choice
-    // can still be changed by hand for this board.
-    const bottom = bottomSideFromPieces(result.grid);
-    if (bottom) (bottom === "w" ? ui.shadowBottomWhite : ui.shadowBottomBlack).checked = true;
-    shadowSquareColours = readSquareColours(result);
+    if (result.searched) {
+      // A board just found (step 1, searching): work out which side is on the bottom. The choice
+      // can still be changed by hand for this board, and is kept while the board stays put.
+      const bottom = bottomSideFromPieces(result.grid);
+      if (bottom) (bottom === "w" ? ui.shadowBottomWhite : ui.shadowBottomBlack).checked = true;
+    }
+    shadowSquareColours = result.colours ?? readSquareColours(result);
     renderShadowColours();
     result.lastMove = lastMoveFromHighlight(result, shadowSquareColours);
     result.startPosition = !result.lastMove &&
@@ -875,7 +897,6 @@ async function processShadowCapture(image) {
   }
 }
 
-/** 96 × 96 thumbnail of the analysed frame: the board's box, or the whole frame. */
 /**
  * The status line under the Shadow progress: how much of the watched area (the board, or the
  * whole frame until a board is found) changed since the previous sample. null: no previous
@@ -892,6 +913,7 @@ function showShadowChange(change) {
       (change < SHADOW_STILL ? "still" : `moving (still below ${percent(SHADOW_STILL)})`);
 }
 
+/** 96 × 96 thumbnail of the analysed frame: the board's box, or the whole frame. */
 function shadowThumbnail(box) {
   const source = shadowCaptureCanvas;
   const [sx, sy, sw, sh] = box ? [box.x, box.y, box.size, box.size] : [0, 0, source.width, source.height];

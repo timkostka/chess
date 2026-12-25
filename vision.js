@@ -36,10 +36,12 @@ function getWorker() {
 
 /**
  * Find and read the board in one frame (ImageData). `box` ({x, y, size}, frame pixels) is where
- * the board was in an earlier frame, or null to search the whole frame.
- * Resolves to {box: null} when there is no board, otherwise {box, grid, confidence}: grid[row][col]
- * is "" or a code such as "wN", as displayed (row 0 at the top), with the model's probability in
- * confidence[row][col]. The frame's pixel buffer is handed to the worker and becomes unusable.
+ * the board was in an earlier frame: it is read there without searching, and the answer is
+ * {box: null, lost: true} if it is no longer there (or doesn't read as a board with one king a
+ * side). With box null the whole frame is searched. Otherwise resolves to {box: null} when there
+ * is no board, or {box, grid, confidence, searched}: grid[row][col] is "" or a code such as "wN",
+ * as displayed (row 0 at the top), with the model's probability in confidence[row][col];
+ * searched says whether the board was found by searching the frame. The frame's pixel buffer is handed to the worker and becomes unusable.
  * onProgress({progress: "reading", box}) is called once the board is located, before its pieces
  * are classified.
  */
