@@ -398,14 +398,11 @@ const ui = {
   watchWindow: $("watchWindow"),
   stopWatching: $("stopWatching"),
   shadowCapturePreview: $("shadowCapturePreview"),
-  shadowConversionStatus: $("shadowConversionStatus"),
   shadowProgress: $("shadowProgress"),
   shadowSteps: $("shadowSteps"),
-  shadowStateLabel: $("shadowStateLabel"),
   shadowFen: $("shadowFen"),
   shadowSaveFens: $("shadowSaveFens"),
   shadowSaveStatus: $("shadowSaveStatus"),
-  shadowChange: $("shadowChange"),
   shadowColourList: $("shadowColourList"),
   shadowRestore: $("shadowRestore"),
   shadowBottomWhite: $("shadowBottomWhite"),
@@ -668,10 +665,11 @@ function renderShadowState(detail) {
   [...ui.shadowSteps.children].forEach((item, i) => {
     item.className = i < step ? "done" : i === step ? (shadowState === "error" ? "failed" : "active") : "";
   });
-  ui.shadowStateLabel.textContent = shadowState === "error"
+  // No status text under the steps: the state and its detail are the steps' tooltip.
+  const label = shadowState === "error"
     ? `Stopped at: ${SHADOW_STATES[SHADOW_STEPS[step]].label}`
     : shadowState === "idle" ? state.label : `${state.label} (${step + 1}/4)`;
-  if (ui.shadowConversionStatus.textContent !== detail) ui.shadowConversionStatus.textContent = detail;
+  ui.shadowProgress.title = detail ? `${label}: ${detail}` : label;
 }
 
 /** Called by requestAnalysis() when a Shadow search starts. */
@@ -754,7 +752,6 @@ function stopWatching() {
   shadowStream = null;
   ui.captureVideo.srcObject = null;
   resetShadowTracking();
-  showShadowChange(undefined);
   ui.watchWindow.hidden = false;
   ui.stopWatching.hidden = true;
   setShadowState("idle", "Screen watching stopped.");
@@ -794,7 +791,6 @@ function captureShadowFrame() {
   const change = previousShadowFrame ? frameDifference(previousShadowFrame, thumb) : null;
   const stable = change !== null && change < SHADOW_STILL;
   previousShadowFrame = thumb;
-  showShadowChange(change);
   if (shadowManual) return;  // the board shows the user's own moves: don't follow the screen
 
   if (!shadowBox) {
@@ -893,22 +889,6 @@ async function processShadowCapture(image) {
   } finally {
     shadowProcessing = false;
   }
-}
-
-/**
- * The status line under the Shadow progress: how much of the watched area (the board, or the
- * whole frame until a board is found) changed since the previous sample. null: no previous
- * sample yet; undefined: not watching (hide the line).
- */
-function showShadowChange(change) {
-  ui.shadowChange.hidden = change === undefined;
-  if (change === undefined) return;
-  const area = shadowBox ? "Board" : "Screen";
-  const percent = value => `${(value * 100).toFixed(2)}%`;
-  ui.shadowChange.textContent = change === null
-    ? `${area} change since last sample: —`
-    : `${area} change since last sample: ${percent(change)} · ` +
-      (change < SHADOW_STILL ? "still" : `moving (still below ${percent(SHADOW_STILL)})`);
 }
 
 /** 96 × 96 thumbnail of the analysed frame: the board's box, or the whole frame. */

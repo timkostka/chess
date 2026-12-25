@@ -510,13 +510,6 @@ kbd {
 .shadow-progress[data-state="suggested"] .shadow-steps li.active { animation: none; }
 @keyframes shadow-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .shadow-steps li.active { animation: none; } }
-.shadow-state { margin: 2px 0 0; font-size: 14px; font-weight: 600; }
-.shadow-progress[data-state="idle"] .shadow-state { color: var(--muted); }
-.shadow-progress[data-state="suggested"] .shadow-state { color: var(--accent-hover); }
-.shadow-progress[data-state="error"] .shadow-state { color: #ff887d; }
-.shadow-conversion-status { margin: 0; color: var(--muted); font-size: 12px; }
-.shadow-change { margin: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.shadow-change[hidden] { display: none; }
 .shadow-save-status { margin: -4px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .shadow-save-status.error { color: #ff887d; }
 .shadow-colours { display: flex; align-items: center; gap: 6px; margin: -4px 0 0; font-size: 12px;
