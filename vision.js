@@ -102,18 +102,17 @@ function mostCommonColour(colours, least) {
 
 /**
  * The colour overlay ({rgb, alpha}) that, painted over the square colours `bases` (one per square),
- * gives the colours `results`; null when no single overlay does. With one base colour any opaque
- * enough overlay would do; the one with the least alpha is given.
+ * gives the colours `results`; null when no single overlay does. With one base colour (both squares
+ * on light squares, or both on dark) any opaque enough overlay would do: SAME_BASE_ALPHA is assumed.
  */
+const SAME_BASE_ALPHA = 0.75;
+
 function overlayBetween(bases, results) {
   const tolerance = COLOUR_TOLERANCE + 2;
   if (sameColour(bases[0], bases[1], 2 * COLOUR_TOLERANCE)) {
     if (!sameColour(results[0], results[1])) return null;
     const base = bases[0], result = results[0].map((v, c) => (v + results[1][c]) / 2);
-    // The least alpha that keeps every channel of the overlay within 0–255.
-    const alpha = Math.max(...result.map((v, c) =>
-      v > base[c] ? (v - base[c]) / (255 - base[c] || 1) : v < base[c] ? (base[c] - v) / (base[c] || 1) : 0));
-    if (alpha <= 0) return null;
+    const alpha = SAME_BASE_ALPHA;
     return { rgb: result.map((v, c) => clampByte((v - (1 - alpha) * base[c]) / alpha)), alpha };
   }
   // result = alpha × overlay + (1 − alpha) × base for both squares: the difference between the two

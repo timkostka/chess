@@ -406,7 +406,6 @@ const ui = {
   shadowSaveFens: $("shadowSaveFens"),
   shadowSaveStatus: $("shadowSaveStatus"),
   shadowChange: $("shadowChange"),
-  shadowColours: $("shadowColours"),
   shadowColourList: $("shadowColourList"),
   shadowRestore: $("shadowRestore"),
   shadowBottomWhite: $("shadowBottomWhite"),
@@ -530,7 +529,6 @@ function buildUi() {
   ui.stopWatching.onclick = stopWatching;
   ui.shadowRestore.onclick = restoreShadowPosition;
   ui.shadowSaveFens.onchange = onShadowSaveFens;
-  ui.shadowColours.onchange = renderShadowColours;
   for (const input of [ui.shadowBottomWhite, ui.shadowBottomBlack, ui.shadowTurnWhite, ui.shadowTurnBlack]) {
     input.onchange = applyShadowOptions;
   }
@@ -1026,47 +1024,41 @@ function lastMoveFromHighlight(result, colours) {
 }
 
 /**
- * The Shadow panel's square colours (light, dark, last-move overlay) from the last board read,
- * shown while its box is ticked; a red ✕ for each colour that was not found.
+ * The Shadow panel's square colours from the last board read, on one line: "Colors:" then swatches for the light squares, the dark squares and the last-move
+ * overlay, each with its colour in hex (#RRGGBB, or #RRGGBBAA for the overlay) as a tooltip; a red
+ * ✕ for each colour that was not found.
  */
 function renderShadowColours() {
-  const shown = ui.shadowColours.checked;
-  ui.shadowColourList.hidden = !shown;
-  if (!shown) return;
   const colours = shadowSquareColours;
-  const hex = rgb => "#" + rgb.map(v => v.toString(16).padStart(2, "0")).join("");
-  const overlay = ({ rgb, alpha }) => `rgba(${rgb.join(", ")}, ${alpha.toFixed(2)})`;
+  const hex = values => "#" + values.map(v => v.toString(16).padStart(2, "0")).join("").toUpperCase();
   const highlight = colours?.highlight;
-  const rows = [
-    ["Light squares", colours?.light && { swatch: hex(colours.light), text: hex(colours.light) }],
-    ["Dark squares", colours?.dark && { swatch: hex(colours.dark), text: hex(colours.dark) }],
+  const overlayHex = highlight && hex([...highlight.rgb, Math.round(highlight.alpha * 255)]);
+  const swatches = [
+    ["Light squares", colours?.light && { background: hex(colours.light), text: hex(colours.light) }],
+    ["Dark squares", colours?.dark && { background: hex(colours.dark), text: hex(colours.dark) }],
     ["Last move", highlight && {
       // The overlay painted over a light square (left half) and a dark one (right half).
-      swatch: `linear-gradient(${overlay(highlight)}, ${overlay(highlight)}), ` +
+      background: `linear-gradient(${overlayHex}, ${overlayHex}), ` +
         `linear-gradient(90deg, ${hex(colours.light)} 50%, ${hex(colours.dark)} 50%)`,
-      text: overlay(highlight),
+      text: overlayHex,
     }],
-  ];
-  ui.shadowColourList.replaceChildren(...rows.map(([label, found]) => {
-    const row = document.createElement("div");
-    row.className = "shadow-colour";
-    const name = document.createElement("span");
-    name.textContent = label;
+  ].map(([label, found]) => {
     const swatch = document.createElement("span");
-    swatch.setAttribute("aria-hidden", "true");
-    const text = document.createElement("span");
+    swatch.setAttribute("role", "img");
     if (found) {
       swatch.className = "shadow-swatch";
-      swatch.style.background = found.swatch;
-      text.textContent = found.text;
+      swatch.style.background = found.background;
+      swatch.title = found.text;
+      swatch.setAttribute("aria-label", `${label}: ${found.text}`);
     } else {
       swatch.className = "shadow-swatch missing";
       swatch.textContent = "✕";
-      text.textContent = "not found";
+      swatch.title = `${label}: not found`;
+      swatch.setAttribute("aria-label", `${label}: not found`);
     }
-    row.append(name, swatch, text);
-    return row;
-  }));
+    return swatch;
+  });
+  ui.shadowColourList.replaceChildren("Colors:", ...swatches);
 }
 
 /** Weights for bottomSideFromPieces: the king and pawns say most about which side a player sits on. */
@@ -1433,7 +1425,7 @@ function onShowEval() {
 const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime",
   "alwaysPromoteToQueen", "endPuzzlesEarly", "showEval", "showMoves",
   "showSuggestedMoves", "showSuggestedAnnotations", "pieceSet", "theme", "shadowDepth", "shadowThinkTime", "explorerTime",
-  "explorerMaxDepth", "lichessToken", "shadowLichessOdds", "shadowColours"];
+  "explorerMaxDepth", "lichessToken", "shadowLichessOdds"];
 
 function loadSettings() {
   let saved;
