@@ -404,6 +404,7 @@ const ui = {
   shadowSaveFens: $("shadowSaveFens"),
   shadowSaveStatus: $("shadowSaveStatus"),
   shadowColourList: $("shadowColourList"),
+  shadowConfidence: $("shadowConfidence"),
   shadowRestore: $("shadowRestore"),
   shadowBottomWhite: $("shadowBottomWhite"),
   shadowBottomBlack: $("shadowBottomBlack"),
@@ -455,6 +456,7 @@ function buildUi() {
   ui.theme.value = "Green";
   loadSettings();
   renderShadowColours();
+  renderShadowConfidence();
   updateEvalVisibility();
   oppStrength.sync();
 
@@ -719,6 +721,7 @@ async function chooseWatchWindow() {
     shadowVisionResult = null;
     shadowSquareColours = null;
     renderShadowColours();
+    renderShadowConfidence();
     shadowNotes = "";
     ui.shadowFen.textContent = "—";
     ui.watchWindow.hidden = true;
@@ -878,6 +881,7 @@ async function processShadowCapture(image) {
       ui.shadowTurnWhite.checked = true;  // no move made yet: White starts
     }
     shadowVisionResult = result;
+    renderShadowConfidence();
     if (!shadowManual) showShadowPosition(result);  // else kept for Restore
   } catch (error) {
     if (shadowStream !== stream || mode !== "shadow") return;
@@ -933,6 +937,7 @@ function frameDifference(previous, current) {
 }
 
 function applyShadowOptions() {
+  renderShadowConfidence();  // its square name depends on the side on the bottom
   if (shadowManual) {
     // The board holds the user's moves; only turn it to the side chosen for the bottom.
     flipped = ui.shadowBottomBlack.checked;
@@ -1039,6 +1044,26 @@ function renderShadowColours() {
     return swatch;
   });
   ui.shadowColourList.replaceChildren("Colors:", ...swatches);
+}
+
+/**
+ * The Shadow panel's confidence line: the lowest probability the classifier gave any square of
+ * the last board read, and that square, named with the side on the bottom chosen in the panel
+ * ("Confidence: 77% (A4)"). Squares skipped as plainly empty count as 100%.
+ */
+function renderShadowConfidence() {
+  const confidence = shadowVisionResult?.confidence;
+  if (!confidence) {
+    ui.shadowConfidence.textContent = "Confidence: —";
+    return;
+  }
+  let lowest = null;
+  confidence.forEach((cells, row) => cells.forEach((value, col) => {
+    if (!lowest || value < lowest.value) lowest = { value, row, col };
+  }));
+  const square = displayedSquareName([lowest.row, lowest.col], ui.shadowBottomBlack.checked ? "b" : "w");
+  // Rounded down, so a square that isn't certain never shows as 100%.
+  ui.shadowConfidence.textContent = `Confidence: ${Math.floor(lowest.value * 100)}% (${square.toUpperCase()})`;
 }
 
 /** Weights for bottomSideFromPieces: the king and pawns say most about which side a player sits on. */
