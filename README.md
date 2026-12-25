@@ -107,5 +107,6 @@ browser cache. The choice is remembered.
   [MilanWhite/ChessBoardDetection](https://github.com/MilanWhite/ChessBoardDetection) (commit `410b8fa`).
   That repository has no licence file.
 - The square classifier is the rookognition PieceNet model, trained on squares rendered with the
-  Neo pieces (see [pieces/README.md](pieces/README.md)). To update it after retraining:
-  `../rookognition/.venv/Scripts/python tools/export_rookognition.py ../rookognition/models/pieces.pt vision/pieces`
+  Neo pieces (see [pieces/README.md](pieces/README.md)), reading each square at 32×32 pixels. To
+  update it after retraining:
+  `../rookognition/.venv/Scripts/python tools/export_rookognition.py ../rookognition/models/pieces_32.pt vision/pieces`

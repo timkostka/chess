@@ -1,10 +1,10 @@
 """Export a rookognition model (models/pieces.pt) for vision/rookognition.js.
 
-    ../rookognition/.venv/Scripts/python tools/export_rookognition.py ../rookognition/models/pieces.pt vision/pieces
+    ../rookognition/.venv/Scripts/python tools/export_rookognition.py ../rookognition/models/pieces_32.pt vision/pieces
 
 Writes <out>.json (classes, input size, normalisation, layer list) and <out>.bin (float16 weights,
 batch norm folded into the convolutions). With --check DIR it also writes test vectors to DIR:
-random 64x64 inputs and the logits PyTorch gives for them, for checking the JavaScript port.
+random inputs at the model's image size and the logits PyTorch gives for them, for checking the JavaScript port.
 """
 
 from __future__ import annotations
