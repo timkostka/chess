@@ -26,6 +26,11 @@ const SUGGESTED_ARROW_CUTOFF = "#0000C010";
 const EXPLORER_HOVER_ARROW = "#FFD000D0";  // Explorer: the engine move pointed at in the list
 const SUGGESTED_MOVE_CUTOFF = 100;
 const MAX_SUGGESTED_MOVES = 5;
+// Shadow, when Lichess has games for the position: also show the most popular moves, enough of
+// them to cover this share of the games, and outline each suggestion in black, from no outline
+// for a move nobody played to SUGGESTED_OUTLINE_MAX of a square for one everybody played.
+let SHADOW_POPULAR_SHARE = 0.9;
+const SUGGESTED_OUTLINE_MAX = 0.06;
 const STRAIGHT_KNIGHT_ARROW = true;
 const EVAL_TIME_MS = 100;
 const EXPLORER_LINES = 5;  // engine moves listed in Explorer mode
@@ -236,6 +241,7 @@ let selected = null;     // square name of the selected piece
 const markedSquares = new Set();
 const markedArrows = [];
 let suggestedMoves = [];
+let shadowEvaluated = null;  // Shadow: {fen, arrows} for every move the engine scored, cutoff or not
 let analysisRequest = 0;
 let lastEngineRestart = -Infinity;
 let computerMoveAnimation = null;
@@ -285,14 +291,14 @@ let previousShadowFrame = null;    // thumbnail of the watched area at the last 
 let processedShadowFrame = null;   // thumbnail of the board as last read
 let searchedShadowFrame = null;    // thumbnail of the last whole frame searched without finding a board
 let shadowProcessing = false;
-let lastBoardSearch = 0;
+let lastBoardSearch = 0;           // when the last search of a whole frame found no board
 let shadowVisionResult = null;
 let shadowSquareColours = null;  // the colours of the last board read (vision.squareColours)
 let shadowLastMove = null;         // {from, to}: the last move highlighted on the screen, shown on the board
 let shadowManual = false;          // moves were made on the board: it no longer follows the screen
 const SHADOW_MANUAL_LIGHTEN = 0.3; // squares are this much lighter while shadowManual
 const SHADOW_FRAME_MAX = 2560;     // longest side of the frames analysed
-const SHADOW_SEARCH_INTERVAL_MS = 1500;
+const SHADOW_SEARCH_INTERVAL_MS = 1000;  // wait after a search that found no board
 const SHADOW_SAMPLE_INTERVAL_MS = 250;  // how often the shared screen is sampled
 const SHADOW_STILL = 0.001;        // share of thumbnail pixels that may change between ticks while "still"
 const SHADOW_CHANGED = 0.004;      // share that must differ from the last read for "the board changed"
@@ -765,8 +771,10 @@ function startShadowCapture() {
 
 /**
  * Every tick, compare a thumbnail of the watched area (the board, or the whole frame until a
- * board is found) with the last one and with the one last read. A change from what was read
- * puts Shadow back into "searching"; once the area holds still, the frame is sent to be read.
+ * board is found) with the last one and with the one last read. Until a board is found, the
+ * frame is searched for one right away, still or not (but not within a second of a search that
+ * found none). Once found, a change from what was read puts Shadow back into "searching", and
+ * once the board holds still, the frame is sent to be read.
  */
 function captureShadowFrame() {
   const video = ui.captureVideo;
@@ -791,18 +799,21 @@ function captureShadowFrame() {
   showShadowChange(change);
   if (shadowManual) return;  // the board shows the user's own moves: don't follow the screen
 
+  if (!shadowBox) {
+    // Searching a whole frame takes a while: not twice for the same picture, and not within a
+    // second of a search that found no board.
+    if (searchedShadowFrame && frameDifference(searchedShadowFrame, thumb) <= SHADOW_CHANGED) return;
+    if (performance.now() - lastBoardSearch < SHADOW_SEARCH_INTERVAL_MS) return;
+    processShadowCapture(context.getImageData(0, 0, width, height));
+    return;
+  }
   if (shadowState !== "searching") {
     if (!processedShadowFrame || frameDifference(processedShadowFrame, thumb) <= SHADOW_CHANGED) return;
     setShadowState("searching", "The board changed. Waiting for it to settle…");
   }
   if (!stable) {
-    setShadowState("searching", shadowBox ? "Waiting for the board to settle…" : "Looking for a chessboard in the shared screen…");
+    setShadowState("searching", "Waiting for the board to settle…");
     return;
-  }
-  if (!shadowBox) {
-    // Searching a whole frame takes a while: not twice for the same picture, nor too often.
-    if (searchedShadowFrame && frameDifference(searchedShadowFrame, thumb) <= SHADOW_CHANGED) return;
-    if (performance.now() - lastBoardSearch < SHADOW_SEARCH_INTERVAL_MS) return;
   }
   processShadowCapture(context.getImageData(0, 0, width, height));
 }
@@ -812,7 +823,6 @@ async function processShadowCapture(image) {
   if (!stream || mode !== "shadow") return;
   shadowProcessing = true;
   if (!shadowBox) {
-    lastBoardSearch = performance.now();
     setShadowState("searching", "Looking for a chessboard in the shared screen…");
   } else {
     setShadowState("searching", "Checking the board…");
@@ -823,6 +833,7 @@ async function processShadowCapture(image) {
     });
     if (shadowStream !== stream || mode !== "shadow") return;
     if (!result.box) {
+      lastBoardSearch = performance.now();
       shadowBox = null;
       processedShadowFrame = null;
       previousShadowFrame = searchedShadowFrame = shadowThumbnail(null);
@@ -854,6 +865,7 @@ async function processShadowCapture(image) {
     if (!shadowManual) showShadowPosition(result);  // else kept for Restore
   } catch (error) {
     if (shadowStream !== stream || mode !== "shadow") return;
+    if (!shadowBox) lastBoardSearch = performance.now();  // wait before searching again
     previousShadowFrame = processedShadowFrame = shadowThumbnail(shadowBox);
     const message = error.message || String(error);
     setShadowState("error", `Could not read the board: ${message}`);
@@ -1547,18 +1559,34 @@ function drawArrow(from, to, color, shape = {}) {
   ctx.save();
   ctx.translate(x1 + dx / length * startOffset, y1 + dy / length * startOffset);
   ctx.rotate(Math.atan2(dy, dx));
-  ctx.beginPath();
-  ctx.moveTo(0, -half);
-  ctx.lineTo(arrowLength - headLength, -half);
-  ctx.lineTo(arrowLength - headLength, -headHalf);
-  ctx.lineTo(arrowLength, 0);
-  ctx.lineTo(arrowLength - headLength, headHalf);
-  ctx.lineTo(arrowLength - headLength, half);
-  ctx.lineTo(0, half);
-  ctx.closePath();
-  ctx.fillStyle = color;
-  ctx.fill();
+  fillArrow(polygonPath([[0, -half], [arrowLength - headLength, -half], [arrowLength - headLength, -headHalf],
+    [arrowLength, 0], [arrowLength - headLength, headHalf], [arrowLength - headLength, half], [0, half]]), color, shape.outline);
   ctx.restore();
+}
+
+function polygonPath(points) {
+  const path = new Path2D();
+  points.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+  path.closePath();
+  return path;
+}
+
+/**
+ * Fill an arrow's path; with `outline` (canvas pixels), then draw a black outline that wide along
+ * its edge, on the inside, so the arrow keeps its size.
+ */
+function fillArrow(path, color, outline = 0) {
+  ctx.fillStyle = color;
+  ctx.fill(path);
+  if (outline > 0) {
+    ctx.save();
+    ctx.clip(path);
+    ctx.lineWidth = outline * 2;
+    ctx.lineJoin = "miter";
+    ctx.strokeStyle = "#000";
+    ctx.stroke(path);
+    ctx.restore();
+  }
 }
 
 function drawKnightArrow(fromCol, fromRow, toCol, toRow, color, shape) {
@@ -1580,23 +1608,18 @@ function drawKnightArrow(fromCol, fromRow, toCol, toRow, color, shape) {
   const headHalf = sq * (shape.headWidth || 0.44) / 2;
   const half = sq * (shape.shaftWidth || 0.16) / 2;
 
+  // One outline: the two legs of the shaft (the corner mitred: the legs are at right angles),
+  // then the head. (nx, ny) is to the left of the first leg, (mx, my) of the second.
+  const nx = -startDy / startLength, ny = startDx / startLength;
+  const mx = -unitY, my = unitX;
+  const side = s => [
+    [startX + s * nx * half, startY + s * ny * half],
+    [bendX + s * (nx + mx) * half, bendY + s * (ny + my) * half],
+    [headBaseX + s * mx * half, headBaseY + s * my * half],
+    [headBaseX + s * mx * headHalf, headBaseY + s * my * headHalf],
+  ];
   ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = half * 2;
-  ctx.lineCap = "butt";
-  ctx.lineJoin = "miter";
-  ctx.beginPath();
-  ctx.moveTo(startX, startY);
-  ctx.lineTo(bendX, bendY);
-  ctx.lineTo(headBaseX, headBaseY);
-  ctx.stroke();
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(x2, y2);
-  ctx.lineTo(headBaseX - unitY * headHalf, headBaseY + unitX * headHalf);
-  ctx.lineTo(headBaseX + unitY * headHalf, headBaseY - unitX * headHalf);
-  ctx.closePath();
-  ctx.fill();
+  fillArrow(polygonPath([...side(1), [x2, y2], ...side(-1).reverse()]), color, shape.outline);
   ctx.restore();
 }
 
@@ -1631,7 +1654,7 @@ function playView() {
       { square: game.findPiece({ type: "k", color: losingColor })[0], image: mateImages.miss },
     ] : [],
     targets: selected && ui.showMoves.checked ? game.moves({ square: selected, verbose: true }) : [],
-    suggestedMoves,
+    suggestedMoves: displayedSuggestions(),
     explorerArrow: mode === "explore" && explorerHover !== null ? explorerLines[explorerHover]?.move ?? null : null,
     trainArrow: trainingArrow(),
     markedArrows,
@@ -1718,7 +1741,7 @@ function redraw() {
   for (const icon of view.mateIcons) drawMateIcon(icon.square, icon.image);
 
   for (const move of view.suggestedMoves) {
-    drawArrow(move.from, move.to, move.color, SUGGESTED_ARROW_SHAPE);
+    drawArrow(move.from, move.to, move.color, move.outline ? { ...SUGGESTED_ARROW_SHAPE, outline: move.outline } : SUGGESTED_ARROW_SHAPE);
   }
   if (view.trainArrow) {
     drawArrow(view.trainArrow.from, view.trainArrow.to, TRAINING_ARROW, SUGGESTED_ARROW_SHAPE);
@@ -1789,9 +1812,45 @@ function drawMoveAnnotation(move) {
  * the third line of its label. "" unless Lichess has games for the position.
  */
 function annotationShare(move) {
-  if (mode !== "shadow" || !ui.shadowLichessOdds.checked) return "";
+  const stats = shadowMoveStats();
+  return stats ? formatShare(stats, move.san) : "";
+}
+
+/** Shadow, with "Show move probability" on: Lichess's games for the position, if it has any. */
+function shadowMoveStats() {
+  if (mode !== "shadow" || !ui.shadowLichessOdds.checked) return null;
   const stats = lichessStats.get(game.fen());
-  return stats?.total ? formatShare(stats, move.san) : "";
+  return stats?.total ? stats : null;
+}
+
+/**
+ * The suggested moves to draw. In Shadow, when Lichess has games for the position, the engine's
+ * suggestions are joined by the most popular moves: the most played, then the next, and so on
+ * until together they cover SHADOW_POPULAR_SHARE of the games. Popular moves the engine didn't suggest are drawn in
+ * SUGGESTED_ARROW_CUTOFF's colour, with the engine's score when it has one. Every arrow is then
+ * outlined by how often the move was played.
+ */
+function displayedSuggestions() {
+  const stats = shadowMoveStats();
+  if (!stats) return suggestedMoves;
+  const arrows = [...suggestedMoves];
+  const shown = new Set(arrows.map(arrow => `${arrow.from}-${arrow.to}`));
+  const evaluated = shadowEvaluated?.fen === game.fen() ? shadowEvaluated.arrows : [];
+  const legal = game.moves({ verbose: true });
+  let covered = 0;  // games played with the most popular moves so far
+  for (const [san, count] of [...stats.games].sort((a, b) => b[1] - a[1])) {
+    if (covered >= SHADOW_POPULAR_SHARE * stats.total) break;
+    covered += count;
+    const move = legal.find(candidate => candidate.san === san);
+    if (!move || shown.has(`${move.from}-${move.to}`)) continue;
+    shown.add(`${move.from}-${move.to}`);
+    const score = evaluated.find(arrow => arrow.san === san)?.score ?? null;
+    arrows.push(suggestionArrow(move, score, SUGGESTED_MOVE_CUTOFF));
+  }
+  return arrows.map(arrow => ({
+    ...arrow,
+    outline: sq * SUGGESTED_OUTLINE_MAX * (stats.games.get(arrow.san) ?? 0) / stats.total,
+  }));
 }
 
 function animateComputerMove(move) {
@@ -2481,15 +2540,16 @@ function requestAnalysis() {
       .slice(0, MAX_SUGGESTED_MOVES);
     const bestLine = lines.find(line => line.multipv === 1);
     const score = bestLine ? whitePov(bestLine.score, turn) : null;
-    const arrows = [];
+    const arrows = [], evaluated = [];
     if (needSuggestions && lines.length) {
       const bestScore = scoreInCentipawns(lines[0].score);
       const seen = new Set();
       for (const line of lines) {
         const gap = Math.max(0, bestScore - scoreInCentipawns(line.score));
-        if (gap > SUGGESTED_MOVE_CUTOFF) continue;
         const move = legalMoves.find(candidate => candidate.lan === line.pv[0]);
         if (!move) continue;
+        evaluated.push(suggestionArrow(move, whitePov(line.score, turn), gap));
+        if (gap > SUGGESTED_MOVE_CUTOFF) continue;
         const key = `${move.from}-${move.to}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -2500,10 +2560,11 @@ function requestAnalysis() {
       const move = legalMoves.find(candidate => candidate.lan === bestMove);
       if (move) arrows.push(suggestionArrow(move, score, 0));
     }
-    return { score, arrows };
+    return { score, arrows, evaluated };
   }, analysis => {
     if (request !== analysisRequest || game.fen() !== fen) return;
-    const { score, arrows } = analysis;
+    const { score, arrows, evaluated } = analysis;
+    if (mode === "shadow") shadowEvaluated = { fen, arrows: evaluated };
     if (score) {
       evalInfo = scoreToBar(score);
       if (ui.showEval.checked) drawEvalBar();

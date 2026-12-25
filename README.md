@@ -29,8 +29,10 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   deletes, Esc clears). Wrong entries are rejected. The other side's moves are played for you,
   and when the game ends you get how long each move took to type. Load your own PGN or pick a
   random game from the 10 built-in ones (`training-games.js`)
-- Shadow mode watches a shared window or screen, finds the chessboard in it automatically, reads
-  the position locally once the board is still, and shows Stockfish suggestions. Each time a board
+- Shadow mode watches a shared window or screen, finds the chessboard in it automatically (it
+  searches the current frame right away, and again a second after each search that finds none),
+  reads the position locally, re-reading once the board is still after it changes, and shows
+  Stockfish suggestions. Each time a board
   is read, the side on the bottom is worked out from where the pieces stand (the side whose pieces,
   weighted towards the king and pawns, sit higher up is on top). The light and dark square
   colours are read from the frame, and when exactly two squares are tinted with the same colour
@@ -43,7 +45,9 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   returns to the position on the screen. With a Lichess token and "Show move probability in
   Shadow move annotations" on, each suggested move's label gains a third line: how often Lichess
   rapid players rated 1200–2000 chose that move (shown only when Lichess has games for the
-  position). Screen sharing requires browser permission and HTTPS or localhost.
+  position). The most popular moves (together 90% of the games) are then shown too, even when
+  the engine doesn't suggest them, and each arrow gets a black outline as thick as the move is
+  popular (up to 0.05 of a square for a move everyone plays). Screen sharing requires browser permission and HTTPS or localhost.
   Tick "Save captured FENs to a file" and choose a file to add each position to it as a line once
   its moves have been suggested and the board has stayed unchanged for 5 seconds; choosing an
   existing file replaces it (Edge and Chrome only).

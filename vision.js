@@ -150,7 +150,7 @@ function clampByte(value) {
 export function squareColours(image, box) {
   const { data, width, height } = image;
   const step = box.size / 8;
-  const inset = 0.08;
+  const inset = 0.05;
   const points = [[inset, inset], [0.5, inset], [1 - inset, inset], [inset, 0.5],
     [1 - inset, 0.5], [inset, 1 - inset], [0.5, 1 - inset], [1 - inset, 1 - inset]];
   const squares = [];
