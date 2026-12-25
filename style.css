@@ -478,7 +478,6 @@ kbd {
   outline: 2px solid var(--accent-hover);
   outline-offset: -2px;
 }
-.shadow-help { margin: 0; color: var(--muted); font-size: 12px; }
 .shadow-field-label { color: var(--muted); font-size: 12px; font-weight: 600; }
 .shadow-capture-preview {
   display: block;
