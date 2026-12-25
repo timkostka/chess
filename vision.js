@@ -69,51 +69,128 @@ export function placementFen(grid, flipped) {
   }).join("/");
 }
 
+/** Two colours count as the same when no channel differs by more than this. */
+const COLOUR_TOLERANCE = 10;
+
+/** Whether two [r, g, b] colours are the same, allowing for noise in the captured frame. */
+function sameColour(a, b, tolerance = COLOUR_TOLERANCE) {
+  return a.every((value, c) => Math.abs(value - b[c]) <= tolerance);
+}
+
 /**
- * The squares lit up as the last move: the squares (as displayed, [row, col] with row 0 at the
- * top) whose background is yellower than the other squares of their colour. Sites mark the last
- * move's two squares with a yellow tint (chess.com, this app) or a yellow-green one (Lichess).
- * `image` is ImageData holding the board at `box` ({x, y, size}). The background of a square is
- * sampled near its four corners, which pieces rarely cover; the median of the four keeps a
- * coordinate label in one corner from counting.
+ * The most common of some [r, g, b] colours, counting colours that are the same as one another
+ * (sameColour) together: {rgb, count}, rgb being the average of that group. null when there are
+ * none, when fewer than `least` share the most common colour, or when another colour is as common.
  */
-export function highlightedSquares(image, box) {
+function mostCommonColour(colours, least) {
+  let best = null, bestGroup = null;
+  for (const colour of colours) {
+    const group = colours.filter(other => sameColour(colour, other));
+    if (!best || group.length > bestGroup.length) [best, bestGroup] = [colour, group];
+  }
+  if (!best || bestGroup.length < least) return null;
+  // A tie: another colour, not part of this group, as common as it.
+  const tied = colours.some(colour => !sameColour(colour, best) &&
+    colours.filter(other => sameColour(colour, other)).length === bestGroup.length);
+  if (tied) return null;
+  const rgb = [0, 1, 2].map(c => Math.round(bestGroup.reduce((sum, colour) => sum + colour[c], 0) / bestGroup.length));
+  return { rgb, count: bestGroup.length };
+}
+
+/**
+ * The colour overlay ({rgb, alpha}) that, painted over the square colours `bases` (one per square),
+ * gives the colours `results`; null when no single overlay does. With one base colour any opaque
+ * enough overlay would do; the one with the least alpha is given.
+ */
+function overlayBetween(bases, results) {
+  const tolerance = COLOUR_TOLERANCE + 2;
+  if (sameColour(bases[0], bases[1], 2 * COLOUR_TOLERANCE)) {
+    if (!sameColour(results[0], results[1])) return null;
+    const base = bases[0], result = results[0].map((v, c) => (v + results[1][c]) / 2);
+    // The least alpha that keeps every channel of the overlay within 0–255.
+    const alpha = Math.max(...result.map((v, c) =>
+      v > base[c] ? (v - base[c]) / (255 - base[c] || 1) : v < base[c] ? (base[c] - v) / (base[c] || 1) : 0));
+    if (alpha <= 0) return null;
+    return { rgb: result.map((v, c) => clampByte((v - (1 - alpha) * base[c]) / alpha)), alpha };
+  }
+  // result = alpha × overlay + (1 − alpha) × base for both squares: the difference between the two
+  // results is (1 − alpha) times the difference between the two bases.
+  const db = [0, 1, 2].map(c => bases[0][c] - bases[1][c]);
+  const dr = [0, 1, 2].map(c => results[0][c] - results[1][c]);
+  const keep = db.reduce((sum, d, c) => sum + d * dr[c], 0) / db.reduce((sum, d) => sum + d * d, 0);
+  const alpha = 1 - keep;
+  if (!(alpha > 0.02 && alpha <= 1.05)) return null;
+  const a = Math.min(alpha, 1);
+  const rgb = [0, 1, 2].map(c => ((results[0][c] + results[1][c]) - (1 - a) * (bases[0][c] + bases[1][c])) / (2 * a));
+  if (rgb.some(v => v < -tolerance || v > 255 + tolerance)) return null;
+  const fits = [0, 1].every(i => [0, 1, 2].every(c =>
+    Math.abs(a * rgb[c] + (1 - a) * bases[i][c] - results[i][c]) <= tolerance));
+  return fits ? { rgb: rgb.map(clampByte), alpha: a } : null;
+}
+
+function clampByte(value) {
+  return Math.max(0, Math.min(255, Math.round(value)));
+}
+
+/**
+ * The square colours of a board, and the squares lit up as the last move. `image` is ImageData
+ * holding the board at `box` ({x, y, size}). Squares are as displayed: [row, col], row 0 at the top;
+ * the top-left square is always a light one.
+ *
+ * Each square's background is the most common colour of 8 points just inside its border (corners
+ * and edge middles), which pieces rarely cover; none when fewer than 3 points agree or two colours
+ * tie. The light (dark) square colour is the most common background of the light (dark) squares,
+ * when at least 24 of the 32 share it. Squares whose background is neither are compared: the overlay
+ * colour turning each one's square colour into its background is worked out, and when exactly two
+ * squares share an overlay, and no other square has it, those are the last move.
+ *
+ * Returns {light, dark, highlight, lastMove}: light and dark as [r, g, b] or null; highlight as
+ * {rgb, alpha} or null; lastMove as the two squares or null.
+ */
+export function squareColours(image, box) {
   const { data, width, height } = image;
   const step = box.size / 8;
-  const middle = values => {
-    const sorted = values.slice().sort((a, b) => a - b);
-    return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
-  };
-  const colours = [];
+  const inset = 0.08;
+  const points = [[inset, inset], [0.5, inset], [1 - inset, inset], [inset, 0.5],
+    [1 - inset, 0.5], [inset, 1 - inset], [0.5, 1 - inset], [1 - inset, 1 - inset]];
+  const squares = [];
   for (let row = 0; row < 8; row++) {
     for (let col = 0; col < 8; col++) {
       const samples = [];
-      for (const [fx, fy] of [[0.07, 0.07], [0.93, 0.07], [0.07, 0.93], [0.93, 0.93]]) {
-        const px = Math.round(box.x + (col + fx) * step), py = Math.round(box.y + (row + fy) * step);
+      for (const [fx, fy] of points) {
+        const px = Math.floor(box.x + (col + fx) * step), py = Math.floor(box.y + (row + fy) * step);
         if (px < 0 || py < 0 || px >= width || py >= height) continue;
         const j = (py * width + px) * 4;
         samples.push([data[j], data[j + 1], data[j + 2]]);
       }
-      if (!samples.length) return [];
-      colours.push({ row, col, rgb: [0, 1, 2].map(c => middle(samples.map(s => s[c]))) });
+      squares.push({ row, col, light: (row + col) % 2 === 0, background: mostCommonColour(samples, 3)?.rgb ?? null });
     }
   }
-  // How yellow a colour is: red and green above blue.
-  const yellowness = ([r, g, b]) => (r + g) / 2 - b;
-  const typical = [0, 1].map(parity => {
-    const own = colours.filter(s => (s.row + s.col) % 2 === parity);
-    return [0, 1, 2].map(c => middle(own.map(s => s.rgb[c])));
-  });
-  return colours.filter(({ row, col, rgb }) => {
-    const usual = typical[(row + col) % 2];
-    return yellowness(rgb) - yellowness(usual) >= 25 && isYellowHue(rgb);
-  }).map(({ row, col }) => [row, col]);
-}
-
-/** Whether a colour is a fairly saturated yellow or yellow-green (hue 40°–85°). */
-function isYellowHue([r, g, b]) {
-  const max = Math.max(r, g, b), min = Math.min(r, g, b);
-  if (max === 0 || (max - min) / max < 0.25 || b === max) return false;
-  const hue = r === max ? 60 * ((g - b) / (max - min)) : 60 * (2 + (b - r) / (max - min));
-  return hue >= 40 && hue <= 85;
+  const squareColour = light => mostCommonColour(
+    squares.filter(s => s.light === light && s.background).map(s => s.background), 24)?.rgb ?? null;
+  const light = squareColour(true), dark = squareColour(false);
+  const none = { light, dark, highlight: null, lastMove: null };
+  if (!light || !dark) return none;
+  const changed = squares.filter(s => s.background && !sameColour(s.background, s.light ? light : dark));
+  // Which changed squares share an overlay: group them.
+  const groups = [];
+  for (const square of changed) {
+    const base = square.light ? light : dark;
+    const group = groups.find(g => overlayBetween([g.bases[0], base], [g.results[0], square.background]));
+    if (group) {
+      group.squares.push(square);
+      group.bases.push(base);
+      group.results.push(square.background);
+    } else {
+      groups.push({ squares: [square], bases: [base], results: [square.background] });
+    }
+  }
+  const pairs = groups.filter(g => g.squares.length === 2);
+  if (pairs.length !== 1) return none;
+  const [pair] = pairs;
+  return {
+    light, dark,
+    highlight: overlayBetween(pair.bases, pair.results),
+    lastMove: pair.squares.map(({ row, col }) => [row, col]),
+  };
 }

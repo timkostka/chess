@@ -287,6 +287,7 @@ let searchedShadowFrame = null;    // thumbnail of the last whole frame searched
 let shadowProcessing = false;
 let lastBoardSearch = 0;
 let shadowVisionResult = null;
+let shadowSquareColours = null;  // the colours of the last board read (vision.squareColours)
 let shadowLastMove = null;         // {from, to}: the last move highlighted on the screen, shown on the board
 let shadowManual = false;          // moves were made on the board: it no longer follows the screen
 const SHADOW_MANUAL_LIGHTEN = 0.3; // squares are this much lighter while shadowManual
@@ -399,6 +400,8 @@ const ui = {
   shadowSaveFens: $("shadowSaveFens"),
   shadowSaveStatus: $("shadowSaveStatus"),
   shadowChange: $("shadowChange"),
+  shadowColours: $("shadowColours"),
+  shadowColourList: $("shadowColourList"),
   shadowRestore: $("shadowRestore"),
   shadowBottomWhite: $("shadowBottomWhite"),
   shadowBottomBlack: $("shadowBottomBlack"),
@@ -449,6 +452,7 @@ function buildUi() {
   ui.pieceSet.value = DEFAULT_PIECE_SET;
   ui.theme.value = "Green";
   loadSettings();
+  renderShadowColours();
   updateEvalVisibility();
   oppStrength.sync();
 
@@ -520,6 +524,7 @@ function buildUi() {
   ui.stopWatching.onclick = stopWatching;
   ui.shadowRestore.onclick = restoreShadowPosition;
   ui.shadowSaveFens.onchange = onShadowSaveFens;
+  ui.shadowColours.onchange = renderShadowColours;
   for (const input of [ui.shadowBottomWhite, ui.shadowBottomBlack, ui.shadowTurnWhite, ui.shadowTurnBlack]) {
     input.onchange = applyShadowOptions;
   }
@@ -710,6 +715,8 @@ async function chooseWatchWindow() {
     resetShadowTracking();
     setShadowManual(false);
     shadowVisionResult = null;
+    shadowSquareColours = null;
+    renderShadowColours();
     shadowNotes = "";
     ui.shadowFen.textContent = "—";
     ui.watchWindow.hidden = true;
@@ -831,7 +838,9 @@ async function processShadowCapture(image) {
     // can still be changed by hand for this board.
     const bottom = bottomSideFromPieces(result.grid);
     if (bottom) (bottom === "w" ? ui.shadowBottomWhite : ui.shadowBottomBlack).checked = true;
-    result.lastMove = lastMoveFromHighlight(result);
+    shadowSquareColours = readSquareColours(result);
+    renderShadowColours();
+    result.lastMove = lastMoveFromHighlight(result, shadowSquareColours);
     result.startPosition = !result.lastMove &&
       vision.placementFen(result.grid, ui.shadowBottomBlack.checked) === START_FEN.split(" ")[0];
     if (result.lastMove) {
@@ -959,24 +968,71 @@ function castlingRights(placement) {
 }
 
 /**
- * The position for what was read, with the bottom side and side to move chosen in the panel:
- * {fen, turn, bottom, note}, or {fen, error} when it is not a legal position.
+ * The board's square colours as read from the frame (vision.squareColours), which the board is
+ * still in: shadowCaptureCanvas keeps the frame until the reading finishes.
  */
-/**
- * The last move as the board shows it: when exactly two squares have the last-move highlight and
- * the pieces on them are all one colour, {mover, squares}: the side that moved and the two squares
- * as displayed ([row, col]). Otherwise null. The board is still in shadowCaptureCanvas, which keeps
- * the frame until the reading finishes.
- */
-function lastMoveFromHighlight(result) {
+function readSquareColours(result) {
   const { x, y, size } = result.box;
   const box = { x: Math.round(x), y: Math.round(y), size: Math.round(size) };
   const context = shadowCaptureCanvas.getContext("2d", { willReadFrequently: true });
   const image = context.getImageData(box.x, box.y, box.size, box.size);
-  const squares = vision.highlightedSquares(image, { x: 0, y: 0, size: box.size });
-  if (squares.length !== 2) return null;
-  const colours = new Set(squares.map(([row, col]) => result.grid[row][col]).filter(Boolean).map(code => code[0]));
-  return colours.size === 1 ? { mover: [...colours][0], squares } : null;
+  return vision.squareColours(image, { x: 0, y: 0, size: box.size });
+}
+
+/**
+ * The last move as the board shows it: when two squares have the last-move highlight (see
+ * vision.squareColours) and the pieces on them are all one colour, {mover, squares}: the side
+ * that moved and the two squares as displayed ([row, col]). Otherwise null.
+ */
+function lastMoveFromHighlight(result, colours) {
+  const squares = colours.lastMove;
+  if (!squares) return null;
+  const sides = new Set(squares.map(([row, col]) => result.grid[row][col]).filter(Boolean).map(code => code[0]));
+  return sides.size === 1 ? { mover: [...sides][0], squares } : null;
+}
+
+/**
+ * The Shadow panel's square colours (light, dark, last-move overlay) from the last board read,
+ * shown while its box is ticked; a red ✕ for each colour that was not found.
+ */
+function renderShadowColours() {
+  const shown = ui.shadowColours.checked;
+  ui.shadowColourList.hidden = !shown;
+  if (!shown) return;
+  const colours = shadowSquareColours;
+  const hex = rgb => "#" + rgb.map(v => v.toString(16).padStart(2, "0")).join("");
+  const overlay = ({ rgb, alpha }) => `rgba(${rgb.join(", ")}, ${alpha.toFixed(2)})`;
+  const highlight = colours?.highlight;
+  const rows = [
+    ["Light squares", colours?.light && { swatch: hex(colours.light), text: hex(colours.light) }],
+    ["Dark squares", colours?.dark && { swatch: hex(colours.dark), text: hex(colours.dark) }],
+    ["Last move", highlight && {
+      // The overlay painted over a light square (left half) and a dark one (right half).
+      swatch: `linear-gradient(${overlay(highlight)}, ${overlay(highlight)}), ` +
+        `linear-gradient(90deg, ${hex(colours.light)} 50%, ${hex(colours.dark)} 50%)`,
+      text: overlay(highlight),
+    }],
+  ];
+  ui.shadowColourList.replaceChildren(...rows.map(([label, found]) => {
+    const row = document.createElement("div");
+    row.className = "shadow-colour";
+    const name = document.createElement("span");
+    name.textContent = label;
+    const swatch = document.createElement("span");
+    swatch.setAttribute("aria-hidden", "true");
+    const text = document.createElement("span");
+    if (found) {
+      swatch.className = "shadow-swatch";
+      swatch.style.background = found.swatch;
+      text.textContent = found.text;
+    } else {
+      swatch.className = "shadow-swatch missing";
+      swatch.textContent = "✕";
+      text.textContent = "not found";
+    }
+    row.append(name, swatch, text);
+    return row;
+  }));
 }
 
 /** Weights for bottomSideFromPieces: the king and pawns say most about which side a player sits on. */
@@ -1006,6 +1062,10 @@ function displayedSquareName([row, col], bottom) {
   return bottom === "w" ? "abcdefgh"[col] + (8 - row) : "hgfedcba"[col] + (row + 1);
 }
 
+/**
+ * The position for what was read, with the bottom side and side to move chosen in the panel:
+ * {fen, turn, bottom, note}, or {fen, error} when it is not a legal position.
+ */
 function shadowPosition(result) {
   const bottom = ui.shadowBottomBlack.checked ? "b" : "w";
   let turn = ui.shadowTurnBlack.checked ? "b" : "w";
@@ -1339,7 +1399,7 @@ function onShowEval() {
 const SETTING_IDS = ["engine", "oppLevel", "oppLimit", "oppElo", "thinkTime",
   "alwaysPromoteToQueen", "endPuzzlesEarly", "showEval", "showMoves",
   "showSuggestedMoves", "showSuggestedAnnotations", "pieceSet", "theme", "shadowDepth", "shadowThinkTime", "explorerTime",
-  "explorerMaxDepth", "lichessToken", "shadowLichessOdds"];
+  "explorerMaxDepth", "lichessToken", "shadowLichessOdds", "shadowColours"];
 
 function loadSettings() {
   let saved;

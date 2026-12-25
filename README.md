@@ -32,14 +32,18 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
 - Shadow mode watches a shared window or screen, finds the chessboard in it automatically, reads
   the position locally once the board is still, and shows Stockfish suggestions. Each time a board
   is read, the side on the bottom is worked out from where the pieces stand (the side whose pieces,
-  weighted towards the king and pawns, sit higher up is on top). When the board highlights the
-  last move (two yellow squares), the side to move is set from the colour of the piece that moved. Choose another
-  orientation or turn, and adjust Shadow engine depth and time limits if needed. Moves made on the
-  board (for either side) get suggestions for the side to move next; while the board shows your
-  own moves it stops following the screen and its squares are lighter, until Restore (or undoing
-  back to the start) returns to the position on the screen. With a Lichess token and "Show move probability in
+  weighted towards the king and pawns, sit higher up is on top). The light and dark square
+  colours are read from the frame, and when exactly two squares are tinted with the same colour
+  overlay (the site's last-move highlight, in any colour), the side to move is set from the colour
+  of the piece that moved. Tick "Detect square background colours" to see the light, dark and
+  last-move colours found (a red ✕ for any that weren't). Choose another orientation or turn, and
+  adjust Shadow engine depth and time limits if needed. Moves made on the board (for either side)
+  get suggestions for the side to move next; while the board shows your own moves it stops
+  following the screen and its squares are lighter, until Restore (or undoing back to the start)
+  returns to the position on the screen. With a Lichess token and "Show move probability in
   Shadow move annotations" on, each suggested move's label gains a third line: how often Lichess
-  rapid players rated 1200–2000 chose that move (shown only when Lichess has games for the position) Screen sharing requires browser permission and HTTPS or localhost.
+  rapid players rated 1200–2000 chose that move (shown only when Lichess has games for the
+  position). Screen sharing requires browser permission and HTTPS or localhost.
   Tick "Save captured FENs to a file" and choose a file to add each position to it as a line once
   its moves have been suggested and the board has stayed unchanged for 5 seconds; choosing an
   existing file replaces it (Edge and Chrome only).

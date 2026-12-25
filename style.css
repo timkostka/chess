@@ -520,6 +520,14 @@ kbd {
 .shadow-change[hidden] { display: none; }
 .shadow-save-status { margin: -4px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .shadow-save-status.error { color: #ff887d; }
+.shadow-colours { display: grid; gap: 4px; margin: -4px 0 0; font-size: 12px; color: var(--muted); }
+.shadow-colours[hidden] { display: none; }
+.shadow-colour { display: grid; grid-template-columns: 84px 18px 1fr; align-items: center; gap: 6px; }
+.shadow-colour span:last-child { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.shadow-swatch { width: 18px; height: 18px; border: 1px solid var(--border); border-radius: 3px;
+  box-sizing: border-box; }
+.shadow-swatch.missing { display: grid; place-items: center; border-color: transparent; color: #ff4b3e;
+  font-size: 16px; font-weight: 700; line-height: 1; }
 .shadow-fen {
   max-height: 90px;
   margin: -4px 0 0;
