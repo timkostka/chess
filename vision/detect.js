@@ -26,14 +26,135 @@
  * Find the board in RGBA image data {data, width, height}.
  * Returns {x, y, size, squares, region}, or null: the board's box in image pixels, the number of
  * squares the detector found, and the box as detect.py reports it ([x, y, width, height] of the
- * outermost squares' insides, plus 4).
+ * outermost squares' insides, plus 4). `minArea`: the least area, in pixels, of a square.
  */
-export function detectBoard(image) {
+export function detectBoard(image, { minArea = 1000 } = {}) {
   const { width: W, height: H } = image;
   const gray = toGray(image);
   const lines = linesImage(gray, W, H);
-  const squares = findSquares(lines, W, H);
+  const squares = findSquares(lines, W, H, minArea);
   return locate(squares, image);
+}
+
+// ------------------------------------------------------------ fast search
+
+const SEARCH_SIDE = 1280;  // large frames are first searched shrunk to about this size
+
+/**
+ * detectBoard, faster on large frames. The board is first looked for in a copy shrunk by a whole
+ * factor f (the longer side becomes about SEARCH_SIDE: f is 2 for 1080p and 1440p, 3 for 4K),
+ * which is about f² times less work. If the box found there passes checkerScore (at least
+ * minScore), it is scaled up and fitted to the grid lines of the full frame (fitGrid), and kept if
+ * it passes checkerScore there too. Otherwise, or if the small copy shows no board (it finds about
+ * 4 in 5 of the boards the full search does), the full frame is searched as before. Same result
+ * shape as detectBoard; `quick: true` marks a box from the small copy.
+ */
+export function findBoard(image, { minScore = 0.6 } = {}) {
+  const f = Math.round(Math.max(image.width, image.height) / SEARCH_SIDE);
+  if (f >= 2) {
+    // The same squares in the small copy have 1/f² of the area.
+    const shrunk = downscale(image, f);
+    const small = detectBoard(shrunk, { minArea: 1000 / (f * f) });
+    if (small && checkerScore(shrunk, small) >= minScore) {
+      const box = fitGrid(image, { x: small.x * f, y: small.y * f, size: small.size * f }, 2 * f + small.size * f / 40);
+      if (box && checkerScore(image, box) >= minScore) {
+        return { ...box, squares: small.squares, region: small.region.map(v => v * f), quick: true };
+      }
+    }
+  }
+  return detectBoard(image);
+}
+
+/**
+ * The box within `reach` pixels of `rough` (in position and size) whose seven inner grid lines,
+ * across and down, lie on the strongest colour changes of the image. The outer edges are left out,
+ * as a board need not stand out from the page around it. Returns null if the box leaves the image.
+ */
+function fitGrid({ data, width, height }, rough, reach) {
+  const lum = j => data[j] * 0.299 + data[j + 1] * 0.587 + data[j + 2] * 0.114;
+  // profile[i]: summed change in brightness across the boundary at coordinate start + i, i.e.
+  // between pixels start + i - 1 and start + i, along the middle of the board.
+  const profile = (across) => {
+    const lo = Math.max(1, Math.floor((across ? rough.x : rough.y) - reach)), hi = Math.min(across ? width : height, Math.ceil((across ? rough.x : rough.y) + rough.size + reach) + 1);
+    const along0 = Math.max(0, Math.round((across ? rough.y : rough.x) + 0.1 * rough.size));
+    const along1 = Math.min(across ? height : width, Math.round((across ? rough.y : rough.x) + 0.9 * rough.size));
+    const sums = new Float64Array(Math.max(0, hi - lo));
+    for (let a = along0; a < along1; a++) {
+      for (let i = 0; i < sums.length; i++) {
+        const c = lo + i;
+        const j = across ? (a * width + c) * 4 : (c * width + a) * 4;
+        const k = across ? j - 4 : j - width * 4;
+        sums[i] += Math.abs(lum(j) - lum(k));
+      }
+    }
+    return { lo, sums };
+  };
+  const at = ({ lo, sums }, p) => {
+    const i = p - lo, i0 = Math.floor(i);
+    if (i0 < 0 || i0 + 1 >= sums.length) return 0;
+    return sums[i0] + (i - i0) * (sums[i0 + 1] - sums[i0]);
+  };
+  const cols = profile(true), rows = profile(false);
+  const score = (prof, start, size) => {
+    let s = 0;
+    for (let k = 1; k < 8; k++) s += at(prof, start + k * size / 8);
+    return s;
+  };
+  // For a size, the best start along one axis, searched in steps of `step` around `centre`.
+  const bestStart = (prof, centre, size, range, step) => {
+    let best = centre, top = -1;
+    for (let p = centre - range; p <= centre + range + 1e-9; p += step) {
+      const s = score(prof, p, size);
+      if (s > top) [best, top] = [p, s];
+    }
+    return [best, top];
+  };
+  const search = (x, y, size, range, sizeRange, step) => {
+    let best = null;
+    for (let s = size - sizeRange; s <= size + sizeRange + 1e-9; s += step) {
+      const [bx, sx] = bestStart(cols, x, s, range, step), [by, sy] = bestStart(rows, y, s, range, step);
+      if (!best || sx + sy > best.score) best = { x: bx, y: by, size: s, score: sx + sy };
+    }
+    return best;
+  };
+  let box = search(rough.x, rough.y, rough.size, reach, reach, 1);
+  box = search(box.x, box.y, box.size, 1, 1, 0.125);
+  const { x, y, size } = box;
+  if (x < -2 || y < -2 || x + size > width + 2 || y + size > height + 2) return null;
+  return { x, y, size };
+}
+
+/** RGBA image shrunk by a whole factor f, each pixel the mean of an f×f block. */
+function downscale({ data, width, height }, f) {
+  const w = Math.floor(width / f), h = Math.floor(height / f);
+  const sums = new Uint32Array(w * 3);
+  const out = new Uint8ClampedArray(w * h * 4);
+  const n = f * f;
+  for (let y = 0; y < h; y++) {
+    sums.fill(0);
+    for (let sy = 0; sy < f; sy++) {
+      let j = ((y * f + sy) * width) * 4;
+      for (let x = 0; x < w; x++) {
+        let r = 0, g = 0, b = 0;
+        for (let sx = 0; sx < f; sx++, j += 4) {
+          r += data[j];
+          g += data[j + 1];
+          b += data[j + 2];
+        }
+        sums[x * 3] += r;
+        sums[x * 3 + 1] += g;
+        sums[x * 3 + 2] += b;
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      out[o] = Math.round(sums[x * 3] / n);
+      out[o + 1] = Math.round(sums[x * 3 + 1] / n);
+      out[o + 2] = Math.round(sums[x * 3 + 2] / n);
+      out[o + 3] = 255;
+    }
+  }
+  return { data: out, width: w, height: h };
 }
 
 // ------------------------------------------------------------------ detect.py
@@ -52,7 +173,7 @@ function linesImage(gray, W, H) {
 }
 
 /** find_squares: right-angled quadrilaterals among the contours at several thresholds. */
-function findSquares(lines, W, H) {
+function findSquares(lines, W, H, minArea) {
   const found = [];
   const cache = new Map();  // the same binary image gives the same squares
   const present = new Set(lines);
@@ -73,7 +194,7 @@ function findSquares(lines, W, H) {
       const squares = [];
       for (const contour of findContours(binary, W, H)) {
         const poly = approxPolyDP(contour, 0.02 * arcLength(contour), true);
-        if (poly.length === 4 && contourArea(poly) > 1000 && isContourConvex(poly)) {
+        if (poly.length === 4 && contourArea(poly) > minArea && isContourConvex(poly)) {
           let maxCos = 0;
           for (let i = 0; i < 4; i++) maxCos = Math.max(maxCos, angleCos(poly[i], poly[(i + 1) % 4], poly[(i + 2) % 4]));
           if (maxCos < 0.1) squares.push(poly);

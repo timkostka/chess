@@ -30,7 +30,9 @@ WebAssembly, so it works offline once loaded and nothing is sent anywhere.
   and when the game ends you get how long each move took to type. Load your own PGN or pick a
   random game from the 10 built-in ones (`training-games.js`)
 - Shadow mode watches a shared window or screen, finds the chessboard in it automatically (it
-  searches the current frame right away, and again a second after each search that finds none),
+  searches the current frame right away, and again a second after each search that finds none;
+  a large frame is searched at half or a third of its size first, its box then fitted to the
+  grid lines at full size, and searched at full size only if that finds no board),
   reads the position locally, and shows Stockfish suggestions. When the board changes, it is
   re-read in the same place once it is still, without searching the screen again; only if the
   board is no longer there is the screen searched. The screen is sampled every 250 ms, and every

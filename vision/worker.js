@@ -9,9 +9,10 @@
 // With a box from an earlier frame, the whole frame is not searched: the board is read at that
 // box, provided it is still there (its squares still alternate between two colours) and the
 // reading has one king of each colour; otherwise the answer is `lost`, and the caller searches.
-// With no box, the whole frame is searched (`searched` is then true).
+// With no box, the whole frame is searched (`searched` is then true), at a reduced size first
+// (findBoard).
 
-import { detectBoard, checkerScore } from "./detect.js";
+import { findBoard, checkerScore } from "./detect.js";
 import { fetchModel, readBoard } from "./reader.js";
 
 const STILL_THERE = 0.7;  // checkerScore needed to keep using the previous box
@@ -37,7 +38,7 @@ self.onmessage = async ({ data: { id, image, box } }) => {
       self.postMessage({ id, box, grid, confidence, searched: false });
       return;
     }
-    const detected = detectBoard(image);
+    const detected = findBoard(image, { minScore: LOOKS_LIKE_BOARD });
     let found = detected && { x: detected.x, y: detected.y, size: detected.size };
     if (found && checkerScore(image, found) < LOOKS_LIKE_BOARD) found = null;
     if (!found) {
