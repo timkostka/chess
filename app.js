@@ -1123,7 +1123,10 @@ function shadowPosition(result) {
   const bottom = ui.shadowBottomBlack.checked ? "b" : "w";
   let turn = ui.shadowTurnBlack.checked ? "b" : "w";
   const placement = vision.placementFen(result.grid, bottom === "b");
-  const fenFor = side => `${placement} ${side} ${castlingRights(placement)} - 0 1`;
+  const enPassant = enPassantTarget(placement, result.lastMove, bottom);
+  // The en passant square only stands when the side that didn't make the pawn move is to move.
+  const fenFor = side =>
+    `${placement} ${side} ${castlingRights(placement)} ${side !== result.lastMove?.mover && enPassant || "-"} 0 1`;
   const { ok, error } = validateFen(fenFor(turn));
   if (!ok) return { fen: fenFor(turn), error: error.replace(/^Invalid FEN: /, "") };
   // The side not to move can't be in check (and Stockfish crashes on such a position), so a side
@@ -1142,6 +1145,28 @@ function shadowPosition(result) {
     note = `${turn === "w" ? "White" : "Black"} is in check, so it is ${turn === "w" ? "White" : "Black"} to move.`;
   }
   return { fen: fenFor(turn), turn, bottom, note };
+}
+
+/**
+ * The en passant target square for the highlighted last move, when it was a pawn's two-square
+ * advance: its from-square (on its second rank) is now empty and the to-square, two squares on in
+ * the same file, holds that side's pawn. E.g. "e3" after e2–e4. null otherwise.
+ */
+function enPassantTarget(placement, lastMove, bottom) {
+  if (!lastMove) return null;
+  const pieceAt = square => {
+    const row = placement.split("/")[8 - Number(square[1])].replace(/\d/g, n => ".".repeat(n));
+    return row["abcdefgh".indexOf(square[0])];
+  };
+  const pawn = lastMove.mover === "w" ? "P" : "p";
+  const [start, skipped, end] = lastMove.mover === "w" ? ["2", "3", "4"] : ["7", "6", "5"];
+  const [a, b] = lastMove.squares.map(square => displayedSquareName(square, bottom));
+  for (const [from, to] of [[a, b], [b, a]]) {
+    if (from[0] === to[0] && from[1] === start && to[1] === end && pieceAt(from) === "." && pieceAt(to) === pawn) {
+      return from[0] + skipped;
+    }
+  }
+  return null;
 }
 
 /** Show a position read from the screen (`reload`: even if the board already has that FEN). */
